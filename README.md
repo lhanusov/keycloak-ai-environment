@@ -6,7 +6,9 @@ The first example has one read-only job. It looks for a documented test command 
 
 ## Set up your laptop
 
-Download **keycloak-ai-environment.zip** from [GitHub Releases](https://github.com/lhanusov/keycloak-ai-environment/releases). The same ZIP contains Orca Desktop 1.4.305 and its CLI, OpenCode 2.5.1, isx 0.6.4, Node.js 22.24.0, and the Keycloak task and sandbox templates. The release includes a SHA-256 checksum, and `vendor/SOURCES.tsv` in the ZIP lists the upstream downloads. Extract it into your home directory and keep the resulting `keycloak-ai-environment` folder there. The **Orca Team** shortcut uses that folder.
+Download **one ZIP for your laptop** from [GitHub Releases](https://github.com/lhanusov/keycloak-ai-environment/releases). Choose `keycloak-ai-environment-linux-x64.zip` for an Intel or AMD Linux desktop, `keycloak-ai-environment-linux-arm64.zip` for ARM Linux, or `keycloak-ai-environment-macos-arm64.zip` for an Apple Silicon Mac. Each contains Orca Desktop 1.4.305 and its CLI, OpenCode 2.5.1, isx 0.6.4, Node.js 22.24.0, and the Keycloak task and sandbox templates.
+
+Extract the ZIP into your home directory and keep the resulting `keycloak-ai-environment` folder there. The **Orca Team** shortcut uses that folder. The release includes a SHA-256 checksum for each ZIP, and `vendor/SOURCES.tsv` lists its upstream downloads.
 
 If you installed an earlier release, keep a copy of your edited `demands.json` and any customized templates before extracting the new ZIP. Restore them in the same installation folder before rerunning setup.
 

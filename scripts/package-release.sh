@@ -6,10 +6,15 @@ export LC_ALL=C TZ=UTC
 unset ZIPOPT UNZIP UNZIPOPT
 umask 022
 
-if [[ $# != 1 || -t 1 ]]; then
-    echo 'Usage: scripts/package-release.sh <tag-or-commit> > keycloak-ai-environment.zip' >&2
+if [[ $# -lt 1 || $# -gt 2 || -t 1 ]]; then
+    echo 'Usage: scripts/package-release.sh <tag-or-commit> [linux-x64|linux-arm64|macos-arm64] > release.zip' >&2
     exit 2
 fi
+platform=${2:-}
+case "$platform" in
+    ''|linux-x64|linux-arm64|macos-arm64) ;;
+    *) echo "Unknown release platform: $platform" >&2; exit 2 ;;
+esac
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 commit=$(git -C "$root" rev-parse --verify --end-of-options "$1^{commit}")
 stage=$(mktemp -d)
@@ -22,6 +27,11 @@ git -C "$root" -c tar.umask=0022 archive --format=tar "$commit" -- README.md CHA
     scripts/configure-mcp.mjs scripts/demands.mjs scripts/setup-orca.sh scripts/start-orca.sh \
     scripts/install-bundled-tools.sh | tar -xf - -C "$app"
 git -C "$root" show "$commit:scripts/bundle-assets.tsv" > "$app/vendor/SOURCES.tsv"
+if [[ -n "$platform" ]]; then
+    # The manifest's destination column starts with a platform or shared/.
+    grep -e '^#' -e $'\tshared/' -e $'\t'"$platform/" "$app/vendor/SOURCES.tsv" > "$stage/selected.tsv"
+    mv "$stage/selected.tsv" "$app/vendor/SOURCES.tsv"
+fi
 
 if command -v sha256sum >/dev/null; then
     sha=(sha256sum)
