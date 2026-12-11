@@ -25,7 +25,7 @@ git -C "$root" -c tar.umask=0022 archive --format=zip "$revision" -- \
     templates/tpl-keycloak-base.yaml templates/tpl-keycloak-opencode.yaml \
     examples/orca/orca.yaml examples/orca/tpl-keycloak-orca.yaml \
     scripts/bundle-assets.tsv scripts/install-host-tools.sh scripts/setup-orca.sh \
-    scripts/keycloak-private-triage.sh prompts/coordinator.txt prompts/initial-skeleton.txt | base64 | tr -d '\r\n'
+    scripts/keycloak-private-triage.sh prompts/coordinator.txt | base64 | tr -d '\r\n'
 printf '\n'
 cat <<'INSTALLER'
 KEYCLOAK_RELEASE_FILES

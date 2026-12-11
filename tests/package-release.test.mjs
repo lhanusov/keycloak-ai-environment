@@ -12,7 +12,7 @@ const runtimeFiles = [
   'templates/tpl-keycloak-opencode.yaml', 'examples/orca/orca.yaml',
   'examples/orca/tpl-keycloak-orca.yaml', 'scripts/bundle-assets.tsv',
   'scripts/setup-orca.sh', 'scripts/install-host-tools.sh', 'scripts/keycloak-private-triage.sh',
-  'prompts/coordinator.txt', 'prompts/initial-skeleton.txt',
+  'prompts/coordinator.txt',
 ]
 
 test('the installer carries one reproducible release, preserves edits, and runs setup without a checkout', t => {

@@ -44,7 +44,7 @@ The job starts paused. Enable it in **Automations** for weekday runs at 09:00. T
 
 ## Change the configuration
 
-- Edit the saved automation prompt in Orca to change the task. The installer includes the [coordinator prompt](prompts/coordinator.txt) and the [prompt for building the skeleton](prompts/initial-skeleton.txt).
+- Edit the saved automation prompt in Orca to change the task. The [coordinator prompt](prompts/coordinator.txt) supplies its initial instructions.
 - The worker's `provider`, `model`, and `effort` are in [its isx template](templates/tpl-keycloak-opencode.yaml). The coordinator inherits them. The shared Keycloak checkout and skills are configured in [the base template](templates/tpl-keycloak-base.yaml).
 - To run the metadata check directly inside the worker, execute `bash "$HOME/.local/bin/keycloak-private-triage"`. It reads assignments and outputs JSON.
 
