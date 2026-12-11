@@ -6,7 +6,7 @@ The first task answers **which private core-protocols triage issues have no assi
 
 ## Install
 
-Download **keycloak-ai-environment-install.sh** from [v0.1.0-rc.3](https://github.com/lhanusov/keycloak-ai-environment/releases/tag/v0.1.0-rc.3) and run it from a terminal as the developer who will use Orca.
+Download **keycloak-ai-environment-install.sh** and **SHA256SUMS** from [GitHub Releases](https://github.com/lhanusov/keycloak-ai-environment/releases). Check the download with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. Run the installer as the developer who will use Orca.
 
 ```sh
 bash keycloak-ai-environment-install.sh
