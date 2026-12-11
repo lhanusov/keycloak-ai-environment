@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-keycloak-opencode
+description: Keycloak worker using OpenCode
+parent: tpl-keycloak-base
+tools:
+  - opencode:
+      provider: openai
+default-action: opencode
