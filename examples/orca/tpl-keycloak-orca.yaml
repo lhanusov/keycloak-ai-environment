@@ -4,3 +4,5 @@ description: Keycloak OpenCode workspace for Orca
 parent: tpl-keycloak-opencode
 tools:
   - orca
+coordinator:
+  control-over: [tpl-keycloak-opencode]

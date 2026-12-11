@@ -1,56 +1,51 @@
 # Keycloak AI Environment
 
-Open **Orca Team** on your laptop to start the tasks you have enabled in [demands.json](demands.json). An OpenCode coordinator in Orca asks isx to start a separate Linux sandbox for each task. Each worker uses the model, repository directory, and instructions specified for that task. Results appear in the coordinator's conversation.
+Run a Keycloak task from Orca on your laptop. OpenCode runs in an isx coordinator sandbox, delegates to one fresh worker sandbox, and returns its report to the Orca session. Both use OpenAI `gpt-6-luna` with reasoning effort `none`. The script does the filtering, so the agents only need to call tools and relay their results. The worker has the Keycloak checkout, GitHub CLI, and Keycloak AI Skills. [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Keycloak AI Skills](https://github.com/lhanusov/keycloak-ai-skills)
 
-The first example has one read-only job. It looks for a documented test command in the Keycloak checkout. A second example shows how to assign a change review to a different model.
+The first task answers **which private core-protocols triage issues have no assignee?** It reads the **CVEs per team - Private → core-protocols → Triage** cell and checks the matching issues in GitHub. The report contains the dashboard count, the live count, and links to the unassigned issues. A private repository access error fails the check. [Keycloak bugs dashboard](https://www.keycloak.org/dashboard/bugs)
 
-## Set up your laptop
+## Install
 
-Download **one ZIP for your laptop** from [GitHub Releases](https://github.com/lhanusov/keycloak-ai-environment/releases). Choose `keycloak-ai-environment-linux-x64.zip` for an Intel or AMD Linux desktop, `keycloak-ai-environment-linux-arm64.zip` for ARM Linux, or `keycloak-ai-environment-macos-arm64.zip` for an Apple Silicon Mac. Each contains Orca Desktop 1.4.305 and its CLI, OpenCode 2.5.1, isx 0.6.4, Node.js 22.24.0, and the Keycloak task and sandbox templates.
-
-Extract the ZIP into your home directory and keep the resulting `keycloak-ai-environment` folder there. The **Orca Team** shortcut uses that folder. The release includes a SHA-256 checksum for each ZIP, and `vendor/SOURCES.tsv` lists its upstream downloads.
-
-If you installed an earlier release, keep a copy of your edited `demands.json` and any customized templates before extracting the new ZIP. Restore them in the same installation folder before rerunning setup.
-
-Use a Linux desktop (x86_64 or arm64), or macOS 15 or later on Apple Silicon. Have Git, Bash, and curl available. From a terminal on the laptop, run:
+Download **keycloak-ai-environment-install.sh** from [v0.1.0-rc.3](https://github.com/lhanusov/keycloak-ai-environment/releases/tag/v0.1.0-rc.3) and run it from a terminal as the developer who will use Orca.
 
 ```sh
-cd "$HOME/keycloak-ai-environment"
-./setup.sh
-export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+bash keycloak-ai-environment-install.sh
 ```
 
-**Run setup as your regular user.** On a fresh Linux host, isx can ask for `sudo` to install and configure Incus, networking, and system services. On a managed laptop, install the isx CLI first and use `isx init --plan` to preview the changes. `isx init --no-sudo` writes the privileged steps to a script for your administrator. After those steps are complete, rerun setup. Daily launches use your regular account. [isx host setup](https://isx.run/docs/agent-install)
+Use a Linux x86_64 or ARM64 desktop, or an Apple Silicon Mac running macOS 15 or later. Have Bash, Git, curl, base64 and unzip available. The installer downloads missing host tools with verified checksums, installs the upstream Orca recipe, and builds the isx templates. OpenCode is installed in the sandboxes. The installer prints the **release directory** for the commands below. To check the downloaded files offline, pass `--check`.
 
-Setup selects the host tools for your laptop from the ZIP. It still needs network access to prepare the sandbox infrastructure, fetch Keycloak and its skills, and build worker images. Model requests use the provider account you configure. If you're using the bundled Linux AppImage for the first time, open it once and register its included CLI in **Settings → General → Orca CLI**. The terminal command is `orca-ide` on Linux and `orca` on macOS.
+On first use, isx may request `sudo` on Linux for Incus, networking, and services. Configure the OpenAI account and a GitHub account with **Issues: read** access to `keycloak/keycloak-private` when prompted. In the isx MCP setup, approve the worker template `tpl-keycloak-opencode`. [isx setup](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/AGENT-INSTALL.md) · [isx coordinator permissions](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/MCP.md#a-coordinator-in-an-instance)
 
-| Workers | Setup command | Template to use in `demands.json` |
-| --- | --- | --- |
-| OpenAI (default) | `./setup.sh` | `tpl-keycloak-opencode` |
-| Anthropic | `./setup.sh --provider anthropic` | `tpl-keycloak-opencode` |
-| OpenAI and Anthropic | `./setup.sh --provider both` | `tpl-keycloak-opencode` |
-| IBM Bob | `./setup.sh --provider bob` | `tpl-keycloak-opencode-bob` |
+## Connect Orca once
 
-During setup, configure the selected provider and the GitHub account used by `gh`, then approve the selected worker templates in isx. The upstream isx approval wizard also registers its connection with Claude Code if installed. For the coordinator, open `opencode2` on your laptop, run `/connect` to sign in, and use `/models` to select its model. Set each enabled demand to a model its worker account can access. The example starts with OpenAI. [OpenCode providers](https://opencode.ai/docs/providers/) · [isx delegation](https://isx.run/docs/mcp)
+1. Open Orca Desktop. On Linux, setup prints the AppImage location if it downloaded one. Register the Orca CLI under **Settings → General → Orca CLI**. Use `orca-ide` on Linux or `orca` on macOS. Ensure the desktop app's PATH contains the installed `isx`, `isx-orca-recipe`, and `jq`.
+2. Enable **Settings → Experimental → Cloud VM**. In `~/.config/incus-spawn/config.yaml`, merge the following permission into your existing configuration. Orca uses it to clean up the sandboxes its own recipe creates.
 
-To add IBM Bob alongside other providers, append `--with-bob` to their setup command. The Bob worker uses a community OpenCode plugin and requires an IBM Bob account and license consent in isx. Set the demand's template to `tpl-keycloak-opencode-bob` and its model to `ibm-bob/premium` or another model your account supports. [Bob provider](https://github.com/gcoadour/opencode-ibm-bob) · [isx Bob configuration](https://isx.run/docs/agents#bob-shell)
+   ```yaml
+   drivers:
+     orca:
+       destroy: true
+   ```
 
-## Start and follow work
+3. Add the Keycloak checkout printed by setup (normally `~/.local/share/keycloak-ai-environment/keycloak`) to Orca. Create a worktree with **Run on → Keycloak in isx** and wait for it to connect. [Upstream Orca recipe](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/guides/orca.md)
+4. In a terminal, list the environments, then the worktrees on the coordinator. From the **release directory** printed by setup, register the automation with the corresponding selectors. Use an IANA timezone if you want 09:00 to follow your local time.
 
-1. Edit [demands.json](demands.json). Enable the jobs you want to run and set their model IDs. To inspect the configuration without starting work or contacting a model, run `./setup.sh --check`.
-2. Open **Orca Team** from the Linux application menu, double-click `~/Applications/Orca Team.command` on macOS, or run `./scripts/start-orca.sh` from the installed folder. The launcher opens Orca and gives the enabled tasks to the local coordinator. Opening the standard Orca app starts its usual interface.
-3. Read the sandbox name, task ID, and outcome in the coordinator's conversation. Use `isx list` on the laptop to see the instances and `isx shell <instance-name>` to inspect a worker. After saving any work you want to keep, use `isx destroy <instance-name>` to reclaim its disk space.
+   ```sh
+   orca-ide environment list
+   orca-ide worktree list --environment '<coordinator environment>'
+   ./scripts/setup-orca.sh '<coordinator environment>' 'id:<workspace ID>' Europe/Prague
+   ```
 
-A demand has a unique `id`, a `template`, a `model` in `provider/model` form, and an `instruction`. Set `cwd` to a directory **inside the worker**. You can ask for an installed skill by name, such as `review-pr`, or give a plain-language task. To use another project's skills, include its checkout in the worker template, place the skills in that project's `.agents/skills/`, and set the demand's `cwd` to its checkout. [Keycloak AI Skills](https://github.com/lhanusov/keycloak-ai-skills) · [isx agent skills](https://isx.run/docs/agents#agent-skills)
+## Run the smoke test
 
-The coordinator submits a stable key for each demand. isx can return the original task when you reopen Orca Team, for as long as isx retains that task and instance. Increment `revision` to rerun an unchanged job. Changing its instructions, model, or template also changes its key. After you remove the instance, opening the launcher can run that demand again. Disable completed jobs you no longer want to start. [isx retry behavior](https://isx.run/docs/mcp-protocol)
+Open **Automations → Keycloak worker smoke test → Run now**. Select the coordinator host if filtering by host. Open the run's OpenCode session for the worker's sandbox name, counts, and private issue links. A successful run can have zero unassigned issues. Results stay in that session.
 
-## Check the installation
+The job starts paused. Enable it in **Automations** for weekday runs at 09:00. The laptop and the coordinator's Orca server must be awake for on-time execution. A manual run starts a fresh worker and uses the current GitHub assignments. [Orca automations](https://github.com/stablyai/orca/blob/v1.4.305/docs/site/content/docs/cli/automations.mdx)
 
-- **Offline:** run `./setup.sh --check` in the extracted folder, including before installation. Developers can run the full test suite with `node --test` in a source checkout.
-- **Host connection:** in a new OpenCode session in Orca, ask it to use isx `list_templates`. Look for the worker template you selected.
-- **End to end:** enable only the first example, open Orca Team and check that the coordinator returns a task ID and a test command with a source file. This check launches a worker and uses the configured models.
+## Change the configuration
 
-For an interactive Keycloak worktree with its own sandbox, the bundle also includes the upstream isx recipe and a ready-to-use `orca.yaml`. In this mode Orca creates the sandbox with the workspace and can suspend, resume, or remove it. [Set up an Orca-managed workspace](examples/orca/README.md) · [Upstream recipe](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/guides/orca.md)
+- Edit the saved automation prompt in Orca to change the task. The installer includes the [coordinator prompt](prompts/coordinator.txt) and the [prompt for building the skeleton](prompts/initial-skeleton.txt).
+- The worker's `provider`, `model`, and `effort` are in [its isx template](templates/tpl-keycloak-opencode.yaml). The coordinator inherits them. The shared Keycloak checkout and skills are configured in [the base template](templates/tpl-keycloak-base.yaml).
+- To run the metadata check directly inside the worker, execute `bash "$HOME/.local/bin/keycloak-private-triage"`. It reads assignments and outputs JSON.
 
-See the [release notes](CHANGELOG.md) for version history.
+From a source checkout, run `node --test` for the test suite and `./setup.sh --check` for the offline installation check. To build a release asset, run `scripts/package-release.sh <tag-or-commit> > keycloak-ai-environment-install.sh`. [Release notes](CHANGELOG.md)

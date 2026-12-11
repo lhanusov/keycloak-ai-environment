@@ -1,217 +1,234 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, chownSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, chownSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-const base = 'tpl-keycloak-base'
-const standard = 'tpl-keycloak-opencode'
-const bob = standard + '-bob'
+const worker = 'tpl-keycloak-opencode'
+const coordinator = 'tpl-keycloak-orca'
+const names = ['tpl-keycloak-base', worker, coordinator]
+const shell = '#!/bin/sh\n'
+const recipe = shell + 'exit 0\n'
 
-function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'keycloak-setup-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const repo = join(dir, 'checkout')
-  const bin = join(dir, 'bin')
-  const log = join(dir, 'calls')
-  mkdirSync(bin)
-  mkdirSync(join(repo, 'scripts'), { recursive: true })
-  for (const file of ['setup.sh', 'templates', 'scripts', 'demands.json']) {
-    cpSync(new URL('../' + file, import.meta.url), join(repo, file), { recursive: true })
+function laptop(t) {
+  const root = mkdtempSync(join(tmpdir(), 'keycloak-setup-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const bin = join(root, 'bin')
+  const repo = join(root, 'release')
+  const log = join(root, 'calls')
+  for (const dir of [bin, home, repo]) mkdirSync(dir)
+  for (const path of ['setup.sh', 'scripts', 'templates', 'examples', 'prompts']) {
+    cpSync(new URL('../' + path, import.meta.url), join(repo, path), { recursive: true })
   }
-  const home = join(dir, 'developer')
-  mkdirSync(home)
-  function executable(path, contents) {
-    writeFileSync(path, contents)
-    chmodSync(path, 0o755)
+  const report = join(repo, 'scripts/keycloak-private-triage.sh')
+  writeFileSync(report, '#!/bin/bash\necho fixture\n')
+  function stub(name, body) {
+    writeFileSync(join(bin, name), body, { mode: 0o755 })
   }
-  executable(join(repo, 'scripts/setup-orca.sh'), '#!/bin/sh\necho shortcut >> "$CALLS"\n')
-  executable(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
-  executable(join(bin, 'id'), '#!/bin/sh\necho incus-admin\n')
-  executable(join(bin, 'curl'), '#!/bin/sh\necho "Unexpected network download" >&2; exit 1\n')
-  executable(join(bin, 'orca-ide'), '#!/bin/sh\nexit 0\n')
-  executable(join(bin, 'opencode2'), `#!${process.execPath}
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-if (args[0] === '--version') console.log('opencode v2.5.1');
-else if (args[0] === 'debug') console.log(JSON.stringify([{ path: process.cwd() + '/opencode.json', info: JSON.parse(fs.readFileSync('opencode.json')) }]));
-else if (args[0] === 'mcp' && args[1] === 'add') {
-  fs.appendFileSync(process.env.CALLS, 'registered\\n');
-  fs.writeFileSync('opencode.json', JSON.stringify({mcp: {servers: {isx: {type: 'local', command: args.slice(4)}}}}));
-} else process.exit(1);
+  stub('uname', shell + 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
+  stub('id', shell + 'echo incus-admin\n')
+  stub('orca-ide', shell + 'exit 0\n')
+  stub('curl', shell + 'echo "Unexpected network download" >&2; exit 1\n')
+  stub('git', shell + `
+if [ "$1" = clone ]; then
+  for dest do :; done
+  /usr/bin/git init -q "$dest"
+  /usr/bin/git -C "$dest" remote add origin https://github.com/keycloak/keycloak.git
+else exec /usr/bin/git "$@"; fi
 `)
-  executable(join(bin, 'isx'), `#!${process.execPath}
+  stub('isx', `#!${process.execPath}
 const fs = require('node:fs');
-const [command, sub, ...rest] = process.argv.slice(2);
-const dir = process.env.HOME + '/.config/incus-spawn';
-const policy = dir + '/mcp.yaml';
-const images = dir + '/images';
-const log = text => fs.appendFileSync(process.env.CALLS, text + '\\n');
-if (command === 'init') {
-  fs.mkdirSync(images, {recursive: true});
-  fs.writeFileSync(dir + '/.init-complete', '8');
-  log('init');
-} else if (command === 'templates' && sub === 'new') {
-  fs.copyFileSync(rest[2], images + '/' + rest[0] + '.yaml');
-  log('import ' + rest[0]);
-} else if (command === 'templates' && sub === 'list') {
+const args = process.argv.slice(2), [cmd, sub, ...rest] = args;
+const config = process.env.HOME + '/.config/incus-spawn', images = config + '/images';
+const log = msg => fs.appendFileSync(process.env.CALLS, msg + '\\n');
+if (cmd === 'init') {
+  fs.mkdirSync(images, {recursive:true}); fs.writeFileSync(config + '/.init-complete', '8');
+} else if (cmd === 'templates' && sub === 'new') {
+  fs.copyFileSync(rest[2], images + '/' + rest[0] + '.yaml'); log('import ' + rest[0]);
+} else if (cmd === 'templates' && sub === 'list') {
   console.log(JSON.stringify(fs.readdirSync(images).filter(f => f.endsWith('.yaml')).map(f => ({
-    name: f.slice(0, -5), built: fs.existsSync(images + '/' + f + '.built'),
+    name:f.slice(0,-5), built:fs.existsSync(images + '/' + f + '.built'),
   }))));
-} else if (command === 'build') {
-  for (const name of [sub, ...rest]) fs.writeFileSync(images + '/' + name + '.yaml.built', '');
-  log('build ' + [sub, ...rest].join(' '));
-} else if (command === 'mcp' && sub === 'config') {
-  console.log(JSON.stringify({mcpServers: {isx: {command: process.argv[1], args: ['mcp']}}}));
-} else if (command === 'mcp' && sub === 'setup') {
-  log('approval');
-  fs.writeFileSync(policy, process.env.APPROVED || '');
-} else if (command === 'mcp' && !sub) {
-  require('node:readline').createInterface({input: process.stdin}).on('line', line => {
-    const {id} = JSON.parse(line);
-    const templates = fs.readFileSync(policy, 'utf8').split(',').map(template => ({template, built:true}));
-    if (id) console.log(JSON.stringify({id, result: id === 1 ? {serverInfo:{name:'isx'}} : {structuredContent:{templates}}}));
+} else if (cmd === 'build') {
+  for (const n of args.slice(1)) fs.writeFileSync(images + '/' + n + '.yaml.built', '');
+  log(args.join(' '));
+} else if (cmd === 'mcp' && sub === 'setup') {
+  fs.writeFileSync(config + '/mcp.yaml', process.env.APPROVAL || ''); log('approval');
+} else if (cmd === 'mcp' && !sub) {
+  require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    const msg = JSON.parse(line);
+    if (msg.method === 'initialize') console.log(JSON.stringify({id:msg.id,result:{serverInfo:{name:'isx'}}}));
+    if (msg.method === 'tools/call') {
+      const approved = fs.readFileSync(config + '/mcp.yaml','utf8').split(',');
+      console.log(JSON.stringify({id:msg.id,result:{structuredContent:{templates:approved.map(template => ({template,built:true}))}}}));
+    }
   });
-} else process.exit(1);
+} else process.exit(33);
 `)
   writeFileSync(log, '')
-  const identity = process.getuid() === 0 ? { uid: 65534, gid: 65534 } : {}
-  if (identity.uid) for (const path of [dir, home, repo, log]) chownSync(path, identity.uid, identity.gid)
-  function run(args, approval, overrides = {}) {
-    return spawnSync('bash', ['setup.sh', ...args], {
-      cwd: repo, encoding: 'utf8', ...identity,
-      env: { ...process.env, HOME: home, CALLS: log, APPROVED: approval, PATH: bin + ':' + process.env.PATH, ...overrides },
-    })
+  const manifest = join(repo, 'scripts/bundle-assets.tsv')
+  const digest = createHash('sha256').update(recipe).digest('hex')
+  writeFileSync(manifest, digest + '\thttps://example.invalid/recipe\tshared/isx-orca-recipe\n')
+  const recipePath = join(home, '.local/bin/isx-orca-recipe')
+  mkdirSync(join(home, '.local/bin'), { recursive: true })
+  writeFileSync(recipePath, recipe, { mode: 0o755 })
+  const asUser = process.getuid() === 0 ? {uid:65534, gid:65534} : {}
+  if (asUser.uid) for (const path of [root, home, join(home,'.local'), join(home,'.local/bin'), log]) chownSync(path, asUser.uid, asUser.gid)
+  function run(args = [], approval = worker) {
+    return spawnSync('bash', ['setup.sh', ...args], { cwd:repo, encoding:'utf8', ...asUser,
+      timeout: 30_000, env:{...process.env, HOME:home, XDG_DATA_HOME:join(home,'.local/share'), CALLS:log, APPROVAL:approval, PATH:bin + ':' + process.env.PATH} })
   }
-  return { run, repo, bin, home, executable, images: join(home, '.config/incus-spawn/images'), calls: () => readFileSync(log, 'utf8').trim().split('\n') }
+  return {run, home, repo, bin, stub, report, recipePath, manifest, calls:() => readFileSync(log,'utf8').trim().split('\n').filter(Boolean),
+    images:join(home,'.config/incus-spawn/images'), project:join(home,'.local/share/keycloak-ai-environment/keycloak')}
 }
 
-function bundle(t, platform = 'linux-x64') {
-  const f = fixture(t)
-  const vendor = join(f.repo, 'vendor', platform)
-  mkdirSync(join(vendor, 'runtime'), { recursive: true })
-  symlinkSync(process.execPath, join(vendor, 'runtime/node'))
-  renameSync(join(f.bin, 'isx'), join(vendor, 'isx'))
-  renameSync(join(f.bin, 'opencode2'), join(vendor, 'opencode'))
-  renameSync(join(f.bin, 'orca-ide'), join(vendor, platform === 'macos-arm64' ? 'Orca.dmg' : 'Orca.AppImage'))
-  for (const name of ['git-remote-isx', 'isx-proxy', ...(platform === 'macos-arm64' ? ['isx-vm'] : [])]) {
-    f.executable(join(vendor, name), '#!/bin/sh\nexit 0\n')
-  }
-  // Expose system utilities, leaving the tools distributed in the bundle out of PATH.
-  for (const name of ['bash', 'cat', 'chmod', 'cp', 'cut', 'dirname', 'grep', 'ln', 'mkdir', 'mktemp', 'mv', 'rm', 'rmdir', 'sed', 'sh', 'tr']) {
-    const found = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
-    assert.equal(found.status, 0, name)
-    symlinkSync(found.stdout.trim(), join(f.bin, name))
-  }
-  return { ...f, vendor, run: (args, approval) => f.run(args, approval, { PATH: f.bin }) }
-}
+test('sets up a coordinator that can delegate the private triage smoke test with only sandbox OpenCode', t => {
+  const f = laptop(t)
+  const result = f.run()
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(f.calls(), [...names.map(n => 'import ' + n), 'build ' + names.join(' '), 'approval'])
+  const workerConfig = readFileSync(join(f.images, worker + '.yaml'), 'utf8')
+  assert.match(workerConfig, /provider: openai\s+model: gpt-6-luna\s+small-model: gpt-6-luna\s+effort: none/)
+  const source = workerConfig.match(/source: (.+keycloak-private-triage\.sh)/)
+  assert.ok(source, 'worker build includes the helper as a host resource')
+  assert.equal(readFileSync(source[1].replace(/^~/, f.home),'utf8'),readFileSync(f.report,'utf8'))
+  assert.match(workerConfig, /path: \/home\/agentuser\/\.local\/bin\/keycloak-private-triage/)
+  const coord = readFileSync(join(f.images, coordinator + '.yaml'), 'utf8')
+  assert.match(coord, /parent: tpl-keycloak-opencode/)
+  assert.match(coord, /control-over: \[tpl-keycloak-opencode\]/)
+  assert.match(readFileSync(join(f.project,'orca.yaml'),'utf8'), /create --from tpl-keycloak-orca/)
+  assert.equal(existsSync(join(f.home, '.local/bin/opencode')), false)
+  const again = f.run()
+  assert.equal(again.status, 0, again.stderr)
+  assert.equal(f.calls().filter(c => c === 'approval').length, 1)
+  assert.equal(f.calls().filter(c => c.startsWith('build')).length, 1)
+})
 
-test('setup retries unfinished approval without rebuilding, registers once and preserves edited templates', t => {
-  const { run, calls, images } = fixture(t)
-  const args = ['--provider', 'both', '--with-bob']
-  const incomplete = run(args, standard)
-  assert.notEqual(incomplete.status, 0)
-  assert.match(incomplete.stderr, /still need approval/)
-  assert.deepEqual(calls(), ['init', 'import ' + base, 'import ' + standard, 'import ' + bob,
-    'build ' + [base, standard, bob].join(' '), 'approval'])
-  assert.match(readFileSync(join(images, standard + '.yaml'), 'utf8'), /providers: anthropic/)
-  const retry = run(args, [standard, bob].join(','))
+test('refuses missing worker approval and preserves locally edited templates', t => {
+  const f = laptop(t)
+  assert.match(f.run([], '').stderr, /approve|approval/i)
+  const retry = f.run()
   assert.equal(retry.status, 0, retry.stderr)
-  assert.deepEqual(calls().slice(-3), ['approval', 'registered', 'shortcut'])
-  const before = calls()
-  const repeated = run(args, '')
-  assert.equal(repeated.status, 0, repeated.stderr)
-  assert.deepEqual(calls(), [...before, 'shortcut'])
-  writeFileSync(join(images, standard + '.yaml'), '# local edits\n')
-  assert.match(run(args, '').stderr, /has local changes/)
-  assert.equal(readFileSync(join(images, standard + '.yaml'), 'utf8'), '# local edits\n')
+  const custom = join(f.images, worker + '.yaml')
+  writeFileSync(custom, '# user edits\n')
+  assert.match(f.run().stderr, /local changes/)
+  assert.equal(readFileSync(custom,'utf8'), '# user edits\n')
 })
 
-test('Bob-only setup builds the shared checkout and Bob worker without the standard model account', t => {
-  const { run, images } = fixture(t)
-  const result = run(['--provider', 'bob'], bob)
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(readdirSync(images).filter(f => f.endsWith('.yaml')).sort(), [base, bob].map(n => n + '.yaml'))
+test('helper revisions rebuild the worker and its coordinator and preserve custom project recipes', t => {
+  const f = laptop(t)
+  const first = f.run()
+  assert.equal(first.status, 0, first.stderr)
+  writeFileSync(f.report, '#!/bin/bash\necho updated\n')
+  const next = f.run()
+  assert.equal(next.status, 0, next.stderr)
+  assert.ok(f.calls().includes('build ' + worker + ' ' + coordinator))
+  const recipeFile = join(f.project, 'orca.yaml')
+  writeFileSync(recipeFile, '# my recipe\n')
+  assert.notEqual(f.run().status, 0)
+  assert.equal(readFileSync(recipeFile,'utf8'), '# my recipe\n')
 })
 
-test('a fresh Linux machine installs its bundled host tools with no host Node or network installer', t => {
-  const { run, home } = bundle(t)
-  const result = run([], standard)
+test('rejects a downloaded host executable with a mismatching checksum', t => {
+  const f = laptop(t)
+  rmSync(f.recipePath)
+  f.stub('curl', shell + 'while [ "$1" != -o ]; do shift; done; echo corrupt > "$2"\n')
+  const result = f.run()
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /checksum|sha256|digest/i)
+  assert.equal(existsSync(f.recipePath), false)
+})
+
+test('checking the release can run offline without creating host files', t => {
+  const f = laptop(t)
+  const result = f.run(['--check'])
   assert.equal(result.status, 0, result.stderr)
-  for (const name of ['isx', 'isx-proxy', 'git-remote-isx', 'opencode', 'opencode2']) {
-    assert.ok(existsSync(join(home, '.local/bin', name)), name)
+  assert.deepEqual(f.calls(), [])
+  assert.equal(existsSync(f.images), false)
+})
+
+function onlineAssets(f, entries) {
+  const downloads = join(f.repo, 'fixtures')
+  mkdirSync(downloads)
+  const rows = []
+  for (const [releasePath, body] of Object.entries(entries)) {
+    const asset = releasePath.replaceAll('/', '-')
+    writeFileSync(join(downloads, asset), body)
+    const hash = createHash('sha256').update(body).digest('hex')
+    rows.push([hash, 'https://example.invalid/' + asset, releasePath].join('\t'))
   }
-  assert.ok(existsSync(join(home, '.local/share/keycloak-ai-environment/Orca.AppImage')))
-  const repeated = run([], standard)
-  assert.equal(repeated.status, 0, repeated.stderr)
-})
+  writeFileSync(f.manifest, rows.join('\n') + '\n')
+  f.stub('curl', shell + `for arg do
+    case "$arg" in https://example.invalid/*) asset=$(basename "$arg");; esac
+  done
+  while [ "$1" != -o ]; do shift; done
+  cp "$PWD/fixtures/$asset" "$2"\n`)
+}
 
-test('the release can check demands with its own Node before installing anything', t => {
-  const { run, calls, home } = bundle(t)
-  const result = run(['--check'], '')
+test('downloads verified Linux isx helpers, desktop and recipe into the user account', t => {
+  const f = laptop(t)
+  const isx = readFileSync(join(f.bin,'isx'),'utf8')
+  rmSync(join(f.bin,'isx')); rmSync(join(f.bin,'orca-ide')); rmSync(f.recipePath)
+  onlineAssets(f, {'linux-x64/isx':isx, 'linux-x64/isx-proxy':recipe,
+    'linux-x64/git-remote-isx':recipe, 'linux-x64/Orca.AppImage':recipe,'shared/isx-orca-recipe':recipe})
+  const result = f.run()
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /2 demand\(s\) validated, 1 enabled/)
-  assert.deepEqual(calls(), [''])
-  assert.equal(existsSync(join(home, '.local/bin')), false)
+  for (const name of ['isx','isx-proxy','git-remote-isx','isx-orca-recipe'])
+    assert.ok(existsSync(join(f.home,'.local/bin',name)), name)
+  assert.ok(existsSync(join(f.home,'.local/share/keycloak-ai-environment/Orca.AppImage')))
+  assert.equal(existsSync(join(f.home,'.local/bin/opencode2')), false)
 })
 
-test('a bundled setup preserves an existing OpenCode v1 executable', t => {
-  const { run, home, bin, executable } = bundle(t)
-  const legacy = '#!/bin/sh\necho 1.17.0\n'
-  executable(join(bin, 'opencode'), legacy)
-  const result = run([], standard)
+test('downloads the Apple Silicon VM helper and copies the signed app from its disk image', t => {
+  const f = laptop(t)
+  const isx = readFileSync(join(f.bin,'isx'),'utf8')
+  rmSync(join(f.bin,'isx')); rmSync(f.recipePath)
+  f.stub('uname', shell + 'case "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
+  f.stub('sw_vers', shell + 'echo 15.5.0\n')
+  f.stub('hdiutil', shell + `
+if [ "$1" = attach ]; then
+  while [ "$1" != -mountpoint ]; do shift; done
+  mkdir "$2/Orca.app"; echo signed-app > "$2/Orca.app/contents"
+else echo detach >> "$CALLS"; fi\n`)
+  f.stub('ditto', shell + 'cp -R "$1" "$2"\n')
+  onlineAssets(f, {'macos-arm64/isx':isx, 'macos-arm64/isx-proxy':recipe,'macos-arm64/isx-vm':recipe,
+    'macos-arm64/git-remote-isx':recipe, 'macos-arm64/Orca.dmg':recipe,'shared/isx-orca-recipe':recipe})
+  const result = f.run()
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(readFileSync(join(bin, 'opencode'), 'utf8'), legacy)
-  assert.equal(existsSync(join(home, '.local/bin/opencode')), false)
-  assert.ok(existsSync(join(home, '.local/bin/opencode2')))
-})
-
-test('a missing bundled executable fails before any online installer can run', t => {
-  const { run, vendor } = bundle(t)
-  rmSync(join(vendor, 'isx'))
-  const result = run([], standard)
-  assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /Missing bundled executable: .*\/linux-x64\/isx/)
-  assert.doesNotMatch(result.stderr, /Unexpected network download/)
-})
-
-test('a bundled install leaves a conflicting user tool link alone', t => {
-  const { run, home } = bundle(t)
-  const bin = join(home, '.local/bin')
-  mkdirSync(bin, { recursive: true })
-  const path = join(bin, 'isx-proxy')
-  const original = join(home, 'my-proxy')
-  writeFileSync(original, 'user-owned proxy')
-  symlinkSync(original, path)
-  const result = run([], standard)
-  assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /Another file already occupies .*isx-proxy/)
-  assert.equal(readFileSync(path, 'utf8'), 'user-owned proxy')
-})
-
-test('a macOS bundle installs the VM helper and copies the mounted Orca app', t => {
-  const { run, home, bin, executable, calls } = bundle(t, 'macos-arm64')
-  executable(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
-  executable(join(bin, 'sw_vers'), '#!/bin/sh\necho 15.5.0\n')
-  executable(join(bin, 'hdiutil'), `#!${process.execPath}
-const fs = require('node:fs'), path = require('node:path');
-const args = process.argv.slice(2);
-if (args[0] === 'attach' && args.at(-1).endsWith('/Orca.dmg')) {
-  const app = path.join(args[args.indexOf('-mountpoint') + 1], 'Orca.app');
-  fs.mkdirSync(app); fs.writeFileSync(path.join(app, 'app-file'), 'original app');
-} else if (args[0] === 'detach') {
-  fs.rmSync(args[1], { recursive:true }); fs.appendFileSync(process.env.CALLS, 'detached\\n');
-} else process.exit(1);
-`)
-  executable(join(bin, 'ditto'), '#!/bin/sh\ncp -R "$1" "$2"\n')
-  const result = run([], standard)
-  assert.equal(result.status, 0, result.stderr)
-  assert.ok(existsSync(join(home, '.local/bin/isx-vm')))
-  // A laptop with a system-installed app reuses it.
+  assert.ok(existsSync(join(f.home,'.local/bin/isx-vm')))
   if (!existsSync('/Applications/Orca.app')) {
-    assert.equal(readFileSync(join(home, 'Applications/Orca.app/app-file'), 'utf8'), 'original app')
-    assert.ok(calls().includes('detached'))
-    assert.deepEqual(readdirSync(join(home, 'Applications')), ['Orca.app'])
+    assert.equal(readFileSync(join(f.home,'Applications/Orca.app/contents'),'utf8'), 'signed-app\n')
+    assert.ok(f.calls().includes('detach'))
   }
+})
+
+test('the offline check catches a missing automation prompt', t => {
+  const f = laptop(t)
+  rmSync(join(f.repo, 'prompts/coordinator.txt'))
+  const result = f.run(['--check'])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /coordinator\.txt/)
+})
+
+test('Orca can invoke the installed recipe with the limited PATH of a desktop shortcut', t => {
+  const f = laptop(t)
+  const setup = f.run()
+  assert.equal(setup.status, 0, setup.stderr)
+  const contents = readFileSync(join(f.project, 'orca.yaml'), 'utf8')
+  const lifecycle = [...contents.matchAll(/^    (?:create|suspend|resume|destroy): (.+)$/gm)]
+  assert.equal(lifecycle.length, 4)
+  for (const [, command] of lifecycle) {
+    const result = spawnSync('/bin/sh', ['-c', command], {encoding:'utf8', env:{HOME:f.home, PATH:'/usr/bin:/bin'}})
+    assert.equal(result.status, 0, result.stderr)
+  }
+})
+
+test('a developer SSH URL rewrite for GitHub also works with the dedicated Keycloak checkout', t => {
+  const f = laptop(t)
+  writeFileSync(join(f.home,'.gitconfig'), '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n')
+  const result = f.run()
+  assert.equal(result.status, 0, result.stderr)
 })

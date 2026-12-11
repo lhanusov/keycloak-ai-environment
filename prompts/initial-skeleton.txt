@@ -1,0 +1,23 @@
+Build a minimal Keycloak developer environment in lhanusov/keycloak-ai-environment.
+Ship a single versioned installer a developer can download and run without cloning
+the repository. Install or reuse Orca Desktop, isx, and the upstream isx Orca recipe.
+Document the steps that need sudo, interactive approval, or private repository access.
+
+Run OpenCode in an Orca coordinator sandbox and in one fresh worker per run.
+Give the coordinator isx MCP permission to launch the Keycloak worker template.
+Give the worker a Keycloak checkout, Keycloak AI Skills, and GitHub Issues read access
+through the developer's configured account. For this task use OpenAI gpt-6-luna
+with reasoning effort none. The lookup and filtering should be deterministic.
+
+Provide one Orca automation that can run immediately or on a weekday 09:00 schedule.
+Have its worker open https://www.keycloak.org/dashboard/bugs and read the Triage
+cell in the core-protocols row of the "CVEs per team - Private" table. Verify the
+cell's issue filters and read matching issues across every GitHub page. Return the
+dashboard count, live count and the numbers and links of issues with zero assignees.
+Send the report to the local Orca session. Treat denied access, a changed query
+or an incomplete response as a failed check with an unknown result.
+
+Include a short installation guide and release notes. Test the installer, Orca
+registration and worker query. Run the smoke test with the chosen model and
+record which parts of the desktop-to-worker path were exercised. Use synthetic
+issue data in tests and keep live private results out of published artifacts.

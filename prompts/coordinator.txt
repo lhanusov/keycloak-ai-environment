@@ -1,0 +1,14 @@
+Use isx MCP to delegate one task to a fresh instance of tpl-keycloak-opencode.
+Select agent opencode and inherit the template's model and reasoning effort.
+
+Give the worker this instruction:
+Run bash "$HOME/.local/bin/keycloak-private-triage". It reads the Keycloak bugs
+dashboard's "CVEs per team - Private" table, core-protocols row, Triage column,
+and checks GitHub for issues with no assignees. Return the command's JSON on
+success or its error on failure. Keep this a read-only metadata check.
+
+Wait for this run's task using isx MCP and collect its result. Report the sandbox
+name, dashboard Triage count, live Triage count, unassigned count, and one issue
+number with its private link per unassigned issue. If the unassigned list is
+empty, say so. If a step fails, report the failed step and leave the count unknown.
+Keep the report in this Orca session.
