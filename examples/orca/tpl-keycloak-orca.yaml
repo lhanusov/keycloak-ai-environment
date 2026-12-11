@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-keycloak-orca
+description: Keycloak OpenCode workspace for Orca
+parent: tpl-keycloak-opencode
+tools:
+  - orca

@@ -4,6 +4,10 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 export PATH="${KEYCLOAK_TEAM_BIN:+$KEYCLOAK_TEAM_BIN:}$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [[ -d $root/vendor ]]; then
+  source "$root/scripts/install-bundled-tools.sh"
+  use_bundled_node "$root/vendor" "$(uname -s)" "$(uname -m)"
+fi
 
 case "$(uname -s)" in
   Linux)

@@ -1,0 +1,29 @@
+# SHA-256 of download, source URL, destination under vendor/, optional archive member (tab-separated).
+# Orca (MIT): https://github.com/stablyai/orca/tree/03d73f1932d9edb85841a0f37ae602948c528900
+372ce2aa80b43b6118849254d025e66c8024616cdfb288a8b26616613556c1cb	https://github.com/stablyai/orca/releases/download/v1.4.305/orca-linux.AppImage	linux-x64/Orca.AppImage
+f8e5fa782d9ef11bbe8005eaaf46bec96b91c9bb2bf2da2504948604377d19d2	https://github.com/stablyai/orca/releases/download/v1.4.305/orca-linux-arm64.AppImage	linux-arm64/Orca.AppImage
+aef61ccc24bf4681dd867ac113dda8f3d9397e857257babf801df9ccf4ab8347	https://github.com/stablyai/orca/releases/download/v1.4.305/orca-macos-arm64.dmg	macos-arm64/Orca.dmg
+ff1b611f80580d49f4b97e93a97b24eb050b0671b26b8afe16341fab699112f3	https://raw.githubusercontent.com/stablyai/orca/03d73f1932d9edb85841a0f37ae602948c528900/LICENSE	shared/licenses/Orca-LICENSE
+# OpenCode (MIT): https://github.com/anomalyco/opencode/tree/d98c6c183c72d0f9aa66108721b2a27c04936df2
+44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def	https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz	linux-x64/opencode	opencode
+6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372	https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-arm64.tar.gz	linux-arm64/opencode	opencode
+f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca	https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-darwin-arm64.zip	macos-arm64/opencode	opencode
+625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b	https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/LICENSE	shared/licenses/OpenCode-LICENSE
+# isx (Apache-2.0): https://github.com/Sanne/incus-spawn/tree/79be65c476e86596a51184687c218b0252e98b27
+3239910bfa75693db0824c9236b5dc826d052539b2c3b6b24aaf8ab042ee895e	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/incus-spawn-linux-amd64	linux-x64/isx
+14bc1706833b3c390caf1f595692f93d5b3d13e58e51a508eb85cde0236ed2b2	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/isx-proxy-linux-amd64	linux-x64/isx-proxy
+a908a2ea9e842fb6c76ac1c9419ffb79ec0274ba65b2475bb70cbcf9ed7192d1	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/incus-spawn-linux-aarch64	linux-arm64/isx
+c730ef77e07aae4186d84f3587366d9e6d7bc1c960cd304cb992e3ad5d65d3ee	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/isx-proxy-linux-aarch64	linux-arm64/isx-proxy
+bd39ccc8e6cfef0ea8fd222b0109def6a78ae2efdaaf4ffd18c2bef37de8bd2a	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/incus-spawn-macos-aarch64	macos-arm64/isx
+3a6c0dfa591e8b1ad7f6d536f122d8c0e3805c60217634bc8b9b5ca362732d38	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/isx-proxy-macos-aarch64	macos-arm64/isx-proxy
+4dbf4c15459e6260ad8563a872453df28894376a534726cd985048519099a279	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/isx-vm-macos-aarch64	macos-arm64/isx-vm
+3a0d717f18c6d35fc27266e291e3b91f725cdc17b272db7b2995abe4b72cf4b6	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/git-remote-isx	linux-x64/git-remote-isx
+3a0d717f18c6d35fc27266e291e3b91f725cdc17b272db7b2995abe4b72cf4b6	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/git-remote-isx	linux-arm64/git-remote-isx
+3a0d717f18c6d35fc27266e291e3b91f725cdc17b272db7b2995abe4b72cf4b6	https://github.com/Sanne/incus-spawn/releases/download/v0.6.4/git-remote-isx	macos-arm64/git-remote-isx
+7280f1c3ccdf6b97f47edf27a61917c2c7dfe01e30f8d0ce7d696c1469753f29	https://raw.githubusercontent.com/Sanne/incus-spawn/79be65c476e86596a51184687c218b0252e98b27/integrations/orca/isx-orca-recipe	shared/isx-orca-recipe
+8c8c597a84bd8c03a033f2ddede68db9f5de47b084365658676838daf3eca4f3	https://raw.githubusercontent.com/Sanne/incus-spawn/79be65c476e86596a51184687c218b0252e98b27/LICENSE	shared/licenses/isx-LICENSE
+# Node.js (MIT with third-party notices): https://github.com/nodejs/node/tree/5754ee62fba28312a5b045b28c8007c12431b04e
+041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463	https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.gz	linux-x64/runtime/node	node-v22.24.0-linux-x64/bin/node
+c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85	https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.gz	linux-arm64/runtime/node	node-v22.24.0-linux-arm64/bin/node
+3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b	https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz	macos-arm64/runtime/node	node-v22.24.0-darwin-arm64/bin/node
+c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4	https://raw.githubusercontent.com/nodejs/node/5754ee62fba28312a5b045b28c8007c12431b04e/LICENSE	shared/licenses/Node-LICENSE

@@ -1,0 +1,7 @@
+environmentRecipes:
+  - id: keycloak-isx
+    name: Keycloak in isx
+    create: isx-orca-recipe create --from tpl-keycloak-orca
+    suspend: isx-orca-recipe suspend
+    resume: isx-orca-recipe resume
+    destroy: isx-orca-recipe destroy

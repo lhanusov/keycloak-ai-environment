@@ -4,6 +4,7 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' 'Usage: ./setup.sh [--provider openai|anthropic|both|bob] [--with-bob]' \
+        '       ./setup.sh --check   Validate demands without installing or launching anything.' \
         'Default worker provider: openai. Run on your laptop, as your regular user.'
 }
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
@@ -18,11 +19,13 @@ same_file() {
 
 provider=openai
 bob=false
+check=false
 while (($#)); do
     case "$1" in
         --provider) [[ $# -ge 2 ]] || fail '--provider needs a value'
             provider=$2; shift 2 ;;
         --with-bob) bob=true; shift ;;
+        --check) check=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; fail "Unknown option: $1" ;;
     esac
@@ -31,11 +34,7 @@ case "$provider" in openai|anthropic|both) ;; bob) bob=true ;; *) fail "Unknown 
 
 repo=$(cd "$(dirname "$0")" && pwd -P)
 cd "$repo"
-[[ $EUID != 0 ]] || fail 'Run ./setup.sh as the developer, without sudo.'
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
-have curl || fail 'Install curl, then rerun setup.'
-have node && node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 22 ? 1 : 0)' \
-    || fail 'Install Node.js 22 or later, then rerun setup.'
 
 platform=$(uname -s)
 arch=$(uname -m)
@@ -45,11 +44,23 @@ case "$platform/$arch" in
     *) fail 'Supported hosts are Linux x86_64/aarch64 and Apple Silicon macOS 15+.' ;;
 esac
 
+if [[ -d $repo/vendor ]]; then
+    source "$repo/scripts/install-bundled-tools.sh"
+    use_bundled_node "$repo/vendor" "$platform" "$arch"
+fi
+have node && node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 22 ? 1 : 0)' \
+    || fail 'Install Node.js 22 or later, then rerun setup.'
+if $check; then exec node "$repo/scripts/demands.mjs" --check; fi
+[[ $EUID != 0 ]] || fail 'Run ./setup.sh as the developer, without sudo.'
+have curl || fail 'Install curl, then rerun setup.'
+
 stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
 trap 'rm -f "$stage"/*; rmdir "$stage"' EXIT
 app_dir="$HOME/.local/share/keycloak-ai-environment"
 state_dir="$HOME/.local/state/keycloak-ai-environment"
 isx_config="$HOME/.config/incus-spawn"
+
+if [[ -d $repo/vendor ]]; then install_bundled_tools; fi
 
 if ! have isx; then
     if [[ $platform == Darwin ]]; then

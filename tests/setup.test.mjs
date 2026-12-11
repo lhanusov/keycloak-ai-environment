@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, chownSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -17,7 +17,7 @@ function fixture(t) {
   const log = join(dir, 'calls')
   mkdirSync(bin)
   mkdirSync(join(repo, 'scripts'), { recursive: true })
-  for (const file of ['setup.sh', 'templates', 'scripts/configure-mcp.mjs']) {
+  for (const file of ['setup.sh', 'templates', 'scripts', 'demands.json']) {
     cpSync(new URL('../' + file, import.meta.url), join(repo, file), { recursive: true })
   }
   const home = join(dir, 'developer')
@@ -78,13 +78,33 @@ if (command === 'init') {
   writeFileSync(log, '')
   const identity = process.getuid() === 0 ? { uid: 65534, gid: 65534 } : {}
   if (identity.uid) for (const path of [dir, home, repo, log]) chownSync(path, identity.uid, identity.gid)
-  function run(args, approval) {
+  function run(args, approval, overrides = {}) {
     return spawnSync('bash', ['setup.sh', ...args], {
       cwd: repo, encoding: 'utf8', ...identity,
-      env: { ...process.env, HOME: home, CALLS: log, APPROVED: approval, PATH: bin + ':' + process.env.PATH },
+      env: { ...process.env, HOME: home, CALLS: log, APPROVED: approval, PATH: bin + ':' + process.env.PATH, ...overrides },
     })
   }
-  return { run, images: join(home, '.config/incus-spawn/images'), calls: () => readFileSync(log, 'utf8').trim().split('\n') }
+  return { run, repo, bin, home, executable, images: join(home, '.config/incus-spawn/images'), calls: () => readFileSync(log, 'utf8').trim().split('\n') }
+}
+
+function bundle(t, platform = 'linux-x64') {
+  const f = fixture(t)
+  const vendor = join(f.repo, 'vendor', platform)
+  mkdirSync(join(vendor, 'runtime'), { recursive: true })
+  symlinkSync(process.execPath, join(vendor, 'runtime/node'))
+  renameSync(join(f.bin, 'isx'), join(vendor, 'isx'))
+  renameSync(join(f.bin, 'opencode2'), join(vendor, 'opencode'))
+  renameSync(join(f.bin, 'orca-ide'), join(vendor, platform === 'macos-arm64' ? 'Orca.dmg' : 'Orca.AppImage'))
+  for (const name of ['git-remote-isx', 'isx-proxy', ...(platform === 'macos-arm64' ? ['isx-vm'] : [])]) {
+    f.executable(join(vendor, name), '#!/bin/sh\nexit 0\n')
+  }
+  // Expose system utilities, leaving the tools distributed in the bundle out of PATH.
+  for (const name of ['bash', 'cat', 'chmod', 'cp', 'cut', 'dirname', 'grep', 'ln', 'mkdir', 'mktemp', 'mv', 'rm', 'rmdir', 'sed', 'sh', 'tr']) {
+    const found = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
+    assert.equal(found.status, 0, name)
+    symlinkSync(found.stdout.trim(), join(f.bin, name))
+  }
+  return { ...f, vendor, run: (args, approval) => f.run(args, approval, { PATH: f.bin }) }
 }
 
 test('setup retries unfinished approval without rebuilding, registers once and preserves edited templates', t => {
@@ -113,4 +133,85 @@ test('Bob-only setup builds the shared checkout and Bob worker without the stand
   const result = run(['--provider', 'bob'], bob)
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(readdirSync(images).filter(f => f.endsWith('.yaml')).sort(), [base, bob].map(n => n + '.yaml'))
+})
+
+test('a fresh Linux machine installs its bundled host tools with no host Node or network installer', t => {
+  const { run, home } = bundle(t)
+  const result = run([], standard)
+  assert.equal(result.status, 0, result.stderr)
+  for (const name of ['isx', 'isx-proxy', 'git-remote-isx', 'opencode', 'opencode2']) {
+    assert.ok(existsSync(join(home, '.local/bin', name)), name)
+  }
+  assert.ok(existsSync(join(home, '.local/share/keycloak-ai-environment/Orca.AppImage')))
+  const repeated = run([], standard)
+  assert.equal(repeated.status, 0, repeated.stderr)
+})
+
+test('the release can check demands with its own Node before installing anything', t => {
+  const { run, calls, home } = bundle(t)
+  const result = run(['--check'], '')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /2 demand\(s\) validated, 1 enabled/)
+  assert.deepEqual(calls(), [''])
+  assert.equal(existsSync(join(home, '.local/bin')), false)
+})
+
+test('a bundled setup preserves an existing OpenCode v1 executable', t => {
+  const { run, home, bin, executable } = bundle(t)
+  const legacy = '#!/bin/sh\necho 1.17.0\n'
+  executable(join(bin, 'opencode'), legacy)
+  const result = run([], standard)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(readFileSync(join(bin, 'opencode'), 'utf8'), legacy)
+  assert.equal(existsSync(join(home, '.local/bin/opencode')), false)
+  assert.ok(existsSync(join(home, '.local/bin/opencode2')))
+})
+
+test('a missing bundled executable fails before any online installer can run', t => {
+  const { run, vendor } = bundle(t)
+  rmSync(join(vendor, 'isx'))
+  const result = run([], standard)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Missing bundled executable: .*\/linux-x64\/isx/)
+  assert.doesNotMatch(result.stderr, /Unexpected network download/)
+})
+
+test('a bundled install leaves a conflicting user tool link alone', t => {
+  const { run, home } = bundle(t)
+  const bin = join(home, '.local/bin')
+  mkdirSync(bin, { recursive: true })
+  const path = join(bin, 'isx-proxy')
+  const original = join(home, 'my-proxy')
+  writeFileSync(original, 'user-owned proxy')
+  symlinkSync(original, path)
+  const result = run([], standard)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Another file already occupies .*isx-proxy/)
+  assert.equal(readFileSync(path, 'utf8'), 'user-owned proxy')
+})
+
+test('a macOS bundle installs the VM helper and copies the mounted Orca app', t => {
+  const { run, home, bin, executable, calls } = bundle(t, 'macos-arm64')
+  executable(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
+  executable(join(bin, 'sw_vers'), '#!/bin/sh\necho 15.5.0\n')
+  executable(join(bin, 'hdiutil'), `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === 'attach' && args.at(-1).endsWith('/Orca.dmg')) {
+  const app = path.join(args[args.indexOf('-mountpoint') + 1], 'Orca.app');
+  fs.mkdirSync(app); fs.writeFileSync(path.join(app, 'app-file'), 'original app');
+} else if (args[0] === 'detach') {
+  fs.rmSync(args[1], { recursive:true }); fs.appendFileSync(process.env.CALLS, 'detached\\n');
+} else process.exit(1);
+`)
+  executable(join(bin, 'ditto'), '#!/bin/sh\ncp -R "$1" "$2"\n')
+  const result = run([], standard)
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(existsSync(join(home, '.local/bin/isx-vm')))
+  // A laptop with a system-installed app reuses it.
+  if (!existsSync('/Applications/Orca.app')) {
+    assert.equal(readFileSync(join(home, 'Applications/Orca.app/app-file'), 'utf8'), 'original app')
+    assert.ok(calls().includes('detached'))
+    assert.deepEqual(readdirSync(join(home, 'Applications')), ['Orca.app'])
+  }
 })

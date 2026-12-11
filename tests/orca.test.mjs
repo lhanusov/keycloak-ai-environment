@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -12,7 +12,7 @@ function fixture(t) {
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   mkdirSync(join(root, 'scripts'), { recursive: true })
-  for (const name of ['start-orca.sh', 'setup-orca.sh']) {
+  for (const name of ['start-orca.sh', 'setup-orca.sh', 'install-bundled-tools.sh']) {
     cpSync(new URL('../scripts/' + name, import.meta.url), join(root, 'scripts', name))
   }
   const log = join(dir, 'commands.jsonl')
@@ -45,6 +45,18 @@ test('empty demand list opens Orca without starting an agent', (t) => {
   const result = run('start-orca.sh')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(commands(), [['open', '--json']])
+})
+
+test('the release launcher reads demands with the bundled Node', (t) => {
+  const { root, run, command, commands } = fixture(t)
+  command('uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo aarch64;; esac\n')
+  command('node', '#!/bin/sh\nexit 42\n')
+  const runtime = join(root, 'vendor/linux-arm64/runtime')
+  mkdirSync(runtime, { recursive: true })
+  symlinkSync(process.execPath, join(runtime, 'node'))
+  const result = run('start-orca.sh', { DEMAND_PROMPT: 'Inspect the release.' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(commands().at(-1)[0], 'agent')
 })
 
 test('an extracted release opens as a folder and the coordinator receives one unmodified prompt', (t) => {
