@@ -6,18 +6,19 @@ The first example has one read-only job. It looks for a documented test command 
 
 ## Set up your laptop
 
-Use a Linux desktop (x86_64 or arm64), or macOS 15 or later on Apple Silicon with Homebrew. You need Git, Bash, curl, and Node.js 22 or later. Clone the repository to the location where you plan to keep it. From a terminal on the laptop, run:
+Download **keycloak-ai-environment.zip** from [GitHub Releases](https://github.com/lhanusov/keycloak-ai-environment/releases). Extract it into your home directory and keep the resulting `keycloak-ai-environment` folder there. The **Orca Team** shortcut will use that folder.
+
+Use a Linux desktop (x86_64 or arm64), or macOS 15 or later on Apple Silicon with Homebrew. Have Git, Bash, curl, and Node.js 22 or later available. From a terminal on the laptop, run:
 
 ```sh
-git clone https://github.com/lhanusov/keycloak-ai-environment.git
-cd keycloak-ai-environment
+cd "$HOME/keycloak-ai-environment"
 ./setup.sh
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
 ```
 
 **Run setup as your regular user.** On a fresh Linux host, isx can ask for `sudo` to install and configure Incus, networking, and system services. On a managed laptop, install the isx CLI first and use `isx init --plan` to preview the changes. `isx init --no-sudo` writes the privileged steps to a script for your administrator. After those steps are complete, rerun setup. Daily launches use your regular account. [isx host setup](https://isx.run/docs/agent-install)
 
-Setup installs Orca, OpenCode 2, and isx if needed. It builds your selected worker templates and connects OpenCode to isx for this checkout. On Linux, if setup downloads the Orca AppImage, open it once and register its CLI in **Settings → General → Orca CLI**.
+Setup installs Orca, OpenCode 2, and isx if needed. It builds your selected worker templates and connects OpenCode to isx for this folder. On Linux, if setup downloads the Orca AppImage, open it once and register its CLI in **Settings → General → Orca CLI**.
 
 | Workers | Setup command | Template to use in `demands.json` |
 | --- | --- | --- |
@@ -33,7 +34,7 @@ To add IBM Bob alongside other providers, append `--with-bob` to their setup com
 ## Start and follow work
 
 1. Edit [demands.json](demands.json). Enable the jobs you want to run and set their model IDs. To inspect the configuration without starting work or contacting a model, run `node scripts/demands.mjs --check`.
-2. Open **Orca Team** from the Linux application menu, double-click `~/Applications/Orca Team.command` on macOS, or run `./scripts/start-orca.sh` from the checkout. The launcher opens Orca and gives the enabled tasks to the local coordinator. Opening the standard Orca app starts its usual interface.
+2. Open **Orca Team** from the Linux application menu, double-click `~/Applications/Orca Team.command` on macOS, or run `./scripts/start-orca.sh` from the installed folder. The launcher opens Orca and gives the enabled tasks to the local coordinator. Opening the standard Orca app starts its usual interface.
 3. Read the sandbox name, task ID, and outcome in the coordinator's conversation. Use `isx list` on the laptop to see the instances and `isx shell <instance-name>` to inspect a worker. After saving any work you want to keep, use `isx destroy <instance-name>` to reclaim its disk space.
 
 A demand has a unique `id`, a `template`, a `model` in `provider/model` form, and an `instruction`. Set `cwd` to a directory **inside the worker**. You can ask for an installed skill by name, such as `review-pr`, or give a plain-language task. To use another project's skills, include its checkout in the worker template, place the skills in that project's `.agents/skills/`, and set the demand's `cwd` to its checkout. [Keycloak AI Skills](https://github.com/lhanusov/keycloak-ai-skills) · [isx agent skills](https://isx.run/docs/agents#agent-skills)
@@ -42,8 +43,10 @@ The coordinator submits a stable key for each demand. isx can return the origina
 
 ## Check the installation
 
-- **Offline:** run `node --test` and `node scripts/demands.mjs --check` from the checkout.
+- **Offline:** run `node scripts/demands.mjs --check` in the installed folder. Developers can run the full test suite with `node --test` in a source checkout.
 - **Host connection:** in a new OpenCode session in Orca, ask it to use isx `list_templates`. Look for the worker template you selected.
 - **End to end:** enable only the first example, open Orca Team and check that the coordinator returns a task ID and a test command with a source file. This check launches a worker and uses the configured models.
+
+For a workspace managed directly by Orca, isx also ships an environment recipe. It creates a sandbox when you open the workspace and follows its suspend, resume, and delete actions. You can include OpenCode in that workspace's isx template. [Upstream Orca recipe](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/guides/orca.md) · [Example OpenCode template](https://github.com/Sanne/incus-spawn-templates/blob/326a9d1e2fab720f607ac5f43aa3929fbdb0a9da/images/tpl-isx-opencode.yaml)
 
 See the [release notes](CHANGELOG.md) for version history.

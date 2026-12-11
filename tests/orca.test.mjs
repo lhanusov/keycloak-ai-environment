@@ -47,7 +47,7 @@ test('empty demand list opens Orca without starting an agent', (t) => {
   assert.deepEqual(commands(), [['open', '--json']])
 })
 
-test('new project is registered and the coordinator receives one unmodified prompt', (t) => {
+test('an extracted release opens as a folder and the coordinator receives one unmodified prompt', (t) => {
   const { root, run, commands } = fixture(t)
   const prompt = 'Review task "one".\nThen inspect task two.'
   const result = run('start-orca.sh', { DEMAND_PROMPT: prompt, WORKTREE_CODE: '1' })
@@ -55,9 +55,18 @@ test('new project is registered and the coordinator receives one unmodified prom
   assert.deepEqual(commands(), [
     ['open', '--json'],
     ['worktree', 'show', '--worktree', 'path:' + root, '--json'],
-    ['repo', 'add', '--path', root, '--json'],
+    ['repo', 'add', '--path', root, '--kind', 'folder', '--json'],
     ['agent', 'launch', '--agent', 'opencode2', '--worktree', 'path:' + root, '--focus', '--prompt', prompt],
   ])
+})
+
+test('a developer checkout opens as a Git project', (t) => {
+  const { root, run, commands } = fixture(t)
+  const init = spawnSync('git', ['init', '--quiet', root], { encoding: 'utf8' })
+  assert.equal(init.status, 0, init.stderr)
+  const result = run('start-orca.sh', { DEMAND_PROMPT: 'Report the revision.', WORKTREE_CODE: '1' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(commands()[2], ['repo', 'add', '--path', root, '--kind', 'git', '--json'])
 })
 
 test('shortcut installation is repeatable and preserves existing customizations', (t) => {

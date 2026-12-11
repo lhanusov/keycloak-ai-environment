@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the coordinator in this checkout's local Orca workspace.
+# Start the coordinator in the local Orca workspace.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -39,6 +39,8 @@ if [[ ! $(opencode2 --version 2>/dev/null) =~ ^(opencode[[:space:]]+)?v?2\. ]]; 
 fi
 workspace="path:$root"
 if ! "$orca" worktree show --worktree "$workspace" --json >/dev/null 2>&1; then
-  "$orca" repo add --path "$root" --json >/dev/null
+  kind=folder
+  if [[ -e .git ]]; then kind=git; fi
+  "$orca" repo add --path "$root" --kind "$kind" --json >/dev/null
 fi
 exec "$orca" agent launch --agent opencode2 --worktree "$workspace" --focus --prompt "$prompt"
