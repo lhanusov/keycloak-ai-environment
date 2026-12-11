@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-keycloak-opencode
+description: Keycloak worker using OpenCode
+parent: tpl-keycloak-base
+tools:
+  - opencode:
+      provider: openai
+      model: gpt-6-luna
+      small-model: gpt-6-luna
+      effort: none
+default-action: opencode
+packages:
+  - libxml2
+  - jq
+host-resources:
+  - source: ~/.local/share/keycloak-ai-environment/workers/@HELPER_SHA256@/keycloak-private-triage.sh
+    path: /home/agentuser/.local/bin/keycloak-private-triage
+    mode: copy

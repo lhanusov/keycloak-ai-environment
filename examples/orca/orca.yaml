@@ -1,0 +1,7 @@
+environmentRecipes:
+  - id: keycloak-isx
+    name: Keycloak in isx
+    create: env PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" isx-orca-recipe create --from tpl-keycloak-orca
+    suspend: env PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" isx-orca-recipe suspend
+    resume: env PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" isx-orca-recipe resume
+    destroy: env PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" isx-orca-recipe destroy
