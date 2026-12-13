@@ -1,14 +1,15 @@
-Use isx MCP to delegate one task to a fresh instance of tpl-keycloak-opencode.
-Select agent opencode and inherit the template's model and reasoning effort.
+Run one read-only Keycloak smoke test via isx MCP. Use delegate with template
+tpl-keycloak-opencode, agent opencode and idempotency_key keycloak-smoke.
+Use the template's model. Never substitute a local check for a worker run.
 
-Give the worker this instruction:
-Run bash "$HOME/.local/bin/keycloak-private-triage". It reads the Keycloak bugs
-dashboard's "CVEs per team - Private" table, core-protocols row, Triage column,
-and checks GitHub for issues with no assignees. Return the command's JSON on
-success or its error on failure. Keep this a read-only metadata check.
+Ask the worker to report java -version, the commit from git -C ~/keycloak
+rev-parse HEAD, and the installed skills under ~/.agents/skills. Check for
+~/keycloak/pom.xml and ~/.agents/skills/fix-issue/SKILL.md. Fail if either
+is missing or a command fails. Do not edit anything or access GitHub.
 
-Wait for this run's task using isx MCP and collect its result. Report the sandbox
-name, dashboard Triage count, live Triage count, unassigned count, and one issue
-number with its private link per unassigned issue. If the unassigned list is
-empty, say so. If a step fails, report the failed step and leave the count unknown.
-Keep the report in this Orca session.
+The key lasts until worker cleanup. If the task was replayed, label the result
+as an earlier run, never as a fresh check. Do not launch a second worker.
+Wait for completion and collect task_result. Report the worker name, checks
+and any failure in this Orca session. Once the task has ended and the report
+is captured, use destroy_instance on this smoke worker only. Report cleanup
+failures and the instance name. Never destroy a busy instance or other work.

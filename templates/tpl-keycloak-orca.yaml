@@ -1,8 +1,6 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
 name: tpl-keycloak-orca
-description: Keycloak OpenCode workspace for Orca
+description: Persistent coordinator for Keycloak automations
 parent: tpl-keycloak-opencode
-tools:
-  - orca
 coordinator:
   control-over: [tpl-keycloak-opencode]

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-opencode
+description: General OpenCode sessions
+parent: tpl-minimal
+tools:
+  - opencode: {provider: openai}
+default-action: opencode

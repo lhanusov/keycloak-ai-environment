@@ -3,27 +3,46 @@
 set -euo pipefail
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
-usage() { printf '%s\n' 'Usage: ./setup.sh [--check]' 'Run on your laptop. --check validates the release files offline.'; }
-
 repo=$(cd "$(dirname "$0")" && pwd -P)
-export PATH="$HOME/.local/bin:$PATH"
-case "${1:-}" in
-    -h|--help) usage; exit ;;
-    ''|--check) [[ $# -le 1 ]] || { usage >&2; exit 2; } ;;
-    *) usage >&2; exit 2 ;;
-esac
-base=tpl-keycloak-base
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 worker=tpl-keycloak-opencode
 coordinator=tpl-keycloak-orca
-assets=(scripts/install-host-tools.sh scripts/bundle-assets.tsv scripts/keycloak-private-triage.sh
-        scripts/setup-orca.sh prompts/coordinator.txt "templates/$base.yaml" "templates/$worker.yaml"
-        "examples/orca/$coordinator.yaml" examples/orca/orca.yaml)
-for asset in "${assets[@]}"; do [[ -s $repo/$asset ]] || fail "Missing installer file: $asset"; done
+templates=(tpl-opencode tpl-opencode-orca "$worker" "$coordinator")
+stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
+mounted=false
+cleanup() {
+    if $mounted; then hdiutil detach "$stage/volume" >/dev/null || return 1; fi
+    find "$stage" -depth -delete
+}
+trap cleanup EXIT
+
+[[ $# -le 1 ]] || fail 'Usage: ./setup.sh [--check]'
+case "${1:-}" in
+    -h|--help) echo 'Usage: ./setup.sh [--check]'; exit ;;
+    ''|--check) ;;
+    *) fail 'Usage: ./setup.sh [--check]' ;;
+esac
+for name in "${templates[@]}"; do
+    [[ -s $repo/templates/$name.yaml ]] || fail "Missing templates/$name.yaml"
+done
+for file in setup.sh scripts/{install-host-tools.sh,setup-orca.sh,bundle-assets.tsv} orca.yaml prompts/coordinator.txt; do
+    [[ -s $repo/$file ]] || fail "Missing $file"
+    if [[ $file == *.sh ]]; then bash -n "$repo/$file"; fi
+done
 if [[ ${1:-} == --check ]]; then
-    for asset in "${assets[@]}"; do
-        if [[ $asset == *.sh ]]; then bash -n "$repo/$asset"; fi
-    done
-    printf '%s\n' 'Installer files and shell syntax checked.'
+    if have isx; then
+        # Make parent definitions visible without touching the user's template registry.
+        cd "$stage"
+        mkdir -p .incus-spawn/images
+        for name in "${templates[@]}"; do
+            isx templates validate "$repo/templates/$name.yaml"
+            # isx ignores coordinator privileges in project-local templates.
+            if [[ $name != "$coordinator" ]]; then cp "$repo/templates/$name.yaml" .incus-spawn/images/; fi
+        done
+    else
+        echo 'Skipping template validation until isx is installed.'
+    fi
+    echo 'Checked installer files and shell syntax.'
     exit
 fi
 [[ $EUID != 0 ]] || fail 'Run setup as the developer, without sudo.'
@@ -35,23 +54,16 @@ case "$(uname -s)/$(uname -m)" in
         [[ $(sw_vers -productVersion | cut -d. -f1) -ge 15 ]] || fail 'Apple Silicon requires macOS 15+.' ;;
     *) fail 'Supported hosts are Linux x86_64/aarch64 and Apple Silicon macOS 15+.' ;;
 esac
+
 app_dir="$HOME/.local/share/keycloak-ai-environment"
 state_dir="$HOME/.local/state/keycloak-ai-environment"
 isx_config="$HOME/.config/incus-spawn"
 mkdir -p "$app_dir" "$state_dir/templates"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
-mounted=false
-cleanup() {
-    if $mounted; then hdiutil detach "$stage/volume" >/dev/null || return 1; fi
-    find "$stage" -depth -delete
-}
-trap cleanup EXIT
 source "$repo/scripts/install-host-tools.sh"
-same_file() { [[ -f $1 && -f $2 && $(digest "$1") == "$(digest "$2")" ]]; }
 install_host_tools
 
 if [[ ! -e $isx_config/.init-complete ]]; then
-    printf '%s\n' 'Follow isx initialization. On Linux, Incus setup can prompt for sudo.'
+    echo 'Choose OpenCode in isx init. A public GitHub account is sufficient.'
     isx init
 fi
 if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-admin \
@@ -60,71 +72,80 @@ if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-ad
     exit
 fi
 
-# A changed helper must invalidate the worker image. Include its digest in the resource source path.
-helper_hash=$(digest "$repo/scripts/keycloak-private-triage.sh")
-helper_dir="$app_dir/workers/$helper_hash"
-mkdir -p "$helper_dir"
-helper="$helper_dir/keycloak-private-triage.sh"
-if [[ ! -e $helper ]]; then install -m 755 "$repo/scripts/keycloak-private-triage.sh" "$helper"; fi
-same_file "$repo/scripts/keycloak-private-triage.sh" "$helper" || fail "Unexpected contents at $helper."
-sed "s/@HELPER_SHA256@/$helper_hash/" "$repo/templates/$worker.yaml" > "$stage/$worker.yaml"
+if [[ -s $state_dir/provider ]]; then
+    choice=$(< "$state_dir/provider")
+else
+    read -r -p 'OpenCode provider (openai, anthropic, both) [openai] ' choice
+fi
+case "${choice:=openai}" in
+    openai) provider=openai; accounts=(openai) ;;
+    anthropic) provider=anthropic; accounts=(claude) ;;
+    both) provider='openai, providers: anthropic'; accounts=(openai claude) ;;
+    *) fail 'Choose openai, anthropic or both.' ;;
+esac
+configured=$(isx account list --format=json | jq -r '.[].namespace')
+for account in "${accounts[@]}" github; do
+    if ! grep -Fxq "$account" <<< "$configured"; then
+        isx account add "$account"
+    fi
+done
+echo "$choice" > "$state_dir/provider"
+sed "s/provider: openai/provider: $provider/" "$repo/templates/tpl-opencode.yaml" > "$stage/tpl-opencode.yaml"
 
-names=("$base" "$worker" "$coordinator")
-sources=("$repo/templates/$base.yaml" "$stage/$worker.yaml" "$repo/examples/orca/$coordinator.yaml")
-changed=()
-for i in "${!names[@]}"; do
-    name=${names[i]}
-    desired=${sources[i]}
+# Replace only our own unmodified definitions.
+for name in "${templates[@]}"; do
     target="$isx_config/images/$name.yaml"
     previous="$state_dir/templates/$name.yaml"
-    changed[i]=false
+    desired="$repo/templates/$name.yaml"
+    if [[ $name == tpl-opencode ]]; then desired="$stage/$name.yaml"; fi
     if [[ ! -e $target ]]; then
         isx templates new "$name" --from "$desired"
-        changed[i]=true
-    elif ! same_file "$desired" "$target"; then
-        same_file "$previous" "$target" || fail "$target has local changes. Review it before rerunning setup."
+    elif ! cmp -s "$desired" "$target"; then
+        cmp -s "$previous" "$target" || fail "Local changes in $target. Review before retrying."
         isx templates new "$name" --from "$desired" --replace
-        changed[i]=true
     fi
     cp "$desired" "$previous"
 done
-
-isx templates list --format=json > "$stage/inventory"
-pending=()
-rebuild=false
-for i in "${!names[@]}"; do
-    name=${names[i]}
-    ready=$(jq -er --arg name "$name" '
-        map(select(.name == $name)) | if length != 1 then error("missing template: " + $name)
-        elif (.[0] | .built and (.version_outdated or .definition_changed or .parent_rebuilt | not))
-        then "ready" else "build" end' "$stage/inventory")
-    if ${changed[i]} || [[ $ready == build ]]; then rebuild=true; fi
-    if $rebuild; then pending+=("$name"); fi
+# A current child can hide a changed grandparent. Rebuild only our chain
+# from its first stale image, never unrelated templates on this laptop.
+isx templates list --format=json > "$stage/templates"
+for i in "${!templates[@]}"; do
+    if ! jq -e --arg name "${templates[i]}" '
+        any(.[]; .name == $name and .built and
+            (.version_outdated or .definition_changed or .parent_rebuilt | not))
+    ' "$stage/templates" >/dev/null; then
+        isx build "${templates[@]:i}"
+        break
+    fi
 done
-if ((${#pending[@]})); then
-    printf '%s\n' 'Configure the OpenAI account and a GitHub account with read access to keycloak/keycloak-private when prompted.'
-    isx build "${pending[@]}"
+printf 'Open a plain session with %q branch personal --from tpl-opencode\n' "$(command -v isx)"
+# The MCP step lists candidate templates still awaiting approval.
+worker_approved() {
+    isx init --plan --format=json | jq -e --arg worker "$worker" '
+        .[] | select(.step == "mcp") |
+        .state == "done" or (.state == "optional" and
+            all(.changes[]; split("[^A-Za-z0-9_-]+"; "") | index($worker) == null))
+    ' >/dev/null
+}
+if ! worker_approved; then
+    echo "In isx MCP setup, approve $worker for delegation."
+    isx mcp setup
+    worker_approved || fail "Confirm $worker with isx mcp setup, then rerun setup."
 fi
 
-# Keep the server input open until its asynchronous list_templates reply arrives.
-# Named pipe + Bash process substitution also works with macOS Bash 3.2.
-mkfifo "$stage/mcp-reply"
-worker_approved() (
-    [[ -f $isx_config/mcp.yaml ]] || return 1
-    exec 3> >(isx mcp > "$stage/mcp-reply")
-    exec 4< "$stage/mcp-reply"
-    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"keycloak-ai-environment","version":"0.1.0"}}}' >&3
-    local response
-    IFS= read -r -t 60 response <&4 && jq -e '.id == 1 and .result.serverInfo.name == "isx"' <<< "$response" >/dev/null || return 1
-    printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_templates","arguments":{}}}' >&3
-    IFS= read -r -t 60 response <&4 && jq -e --arg worker "$worker" \
-        '.id == 2 and any(.result.structuredContent.templates[]?; .template == $worker and .built)' <<< "$response" >/dev/null
-)
-if ! worker_approved; then
-    printf 'In isx MCP setup, approve %s. The coordinator can delegate only to this template.\n' "$worker"
-    isx mcp setup
-    worker_approved || fail "Approve $worker with isx mcp setup, then rerun the installer."
+# The recipe needs permission to retire its own instances. Never rewrite an
+# existing drivers section or print the account settings in this file.
+config="$isx_config/config.yaml"
+permission='drivers: {orca: {destroy: true}}'
+if [[ ! -e $config ]] || ! grep -q '^drivers:' "$config"; then
+    read -r -p 'Allow Orca to destroy its own ISX workspaces when removed? [y/N] ' answer
+    [[ $answer == y || $answer == Y ]] || fail "Configure $permission in $config and rerun setup."
+    { if [[ -e $config ]]; then cat "$config" || exit 1; fi; printf '\n%s\n' "$permission"; } |
+        isx validate --kind=config - --format=json >/dev/null ||
+        fail "Merge $permission into $config and rerun setup."
+    (umask 077; printf '\n%s\n' "$permission" >> "$config")
+elif ! grep -Fxq "$permission" "$config"; then
+    echo "Keep your drivers settings. Verify drivers.orca.destroy is true in $config."
 fi
 
 project="$app_dir/keycloak"
@@ -133,14 +154,12 @@ if [[ ! -e $project && ! -L $project ]]; then
 fi
 [[ -d $project/.git && $(git -C "$project" rev-parse --show-toplevel) == "$(cd "$project" && pwd -P)" ]] &&
     [[ $(git -C "$project" config --get remote.origin.url) == https://github.com/keycloak/keycloak.git ]] \
-    || fail "Expected a main Keycloak checkout at $project. Review that path and rerun setup."
-if [[ ! -e $project/orca.yaml && ! -L $project/orca.yaml ]]; then
-    cp "$repo/examples/orca/orca.yaml" "$project/orca.yaml"
-elif ! same_file "$repo/examples/orca/orca.yaml" "$project/orca.yaml"; then
-    fail "$project/orca.yaml has local changes. Merge the supplied recipe before creating the workspace."
+    || fail "Expected a main Keycloak checkout at $project."
+if [[ ! -e $project/orca.yaml && ! -L $project/orca.yaml ]] ||
+        cmp -s "$state_dir/orca.yaml" "$project/orca.yaml"; then
+    cp "$repo/orca.yaml" "$project/orca.yaml"
+    cp "$repo/orca.yaml" "$state_dir/orca.yaml"
+elif ! cmp -s "$repo/orca.yaml" "$project/orca.yaml"; then
+    echo "Preserving the existing recipes in $project/orca.yaml."
 fi
-printf '%s\n' \
-    'Allow drivers.orca.destroy in ~/.config/incus-spawn/config.yaml for the recipe to manage its own instances.' \
-    "In Orca, enable Settings → Experimental → Cloud VM and add $project." \
-    'Create a worktree with Run on → Keycloak in isx, then register the smoke test with:' \
-    "  \"$repo/scripts/setup-orca.sh\" <coordinator-environment> <workspace-selector>"
+"$repo/scripts/setup-orca.sh" "$project"

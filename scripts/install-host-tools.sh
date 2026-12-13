@@ -27,13 +27,20 @@ install_asset() (
     download_asset "$key" "$partial"
     chmod 755 "$partial"
     if ! ln "$partial" "$dst"; then
-        same_file "$partial" "$dst" || fail "Another file occupies $dst."
+        cmp -s "$partial" "$dst" || fail "Another file occupies $dst."
     fi
 )
 
 install_host_tools() {
     local bin="$HOME/.local/bin" tool
     mkdir -p "$bin"
+    if [[ $platform == macos-arm64 ]] && have brew; then
+        if ! have isx; then brew install Sanne/tap/incus-spawn; fi
+        if ! have jq; then brew install jq; fi
+        if [[ ! -d /Applications/Orca.app && ! -d $HOME/Applications/Orca.app ]]; then
+            brew install --cask --appdir="$HOME/Applications" stablyai/orca/orca
+        fi
+    fi
     if ! have isx; then
         for tool in isx-proxy git-remote-isx; do
             install_asset "$platform/$tool" "$bin/$tool"
@@ -42,7 +49,13 @@ install_host_tools() {
         install_asset "$platform/isx" "$bin/isx"
     fi
     if ! have jq; then install_asset "$platform/jq" "$bin/jq"; fi
-    if ! have isx-orca-recipe; then install_asset shared/isx-orca-recipe "$bin/isx-orca-recipe"; fi
+    if ! have isx-orca-recipe; then
+        # These two upstream releases ship the same recipe.
+        case "$(isx --version)" in
+            'isx 0.6.3 '*|'isx 0.6.4 '*) install_asset shared/isx-orca-recipe "$bin/isx-orca-recipe" ;;
+            *) fail 'Install isx-orca-recipe matching your isx release, then rerun setup.' ;;
+        esac
+    fi
     if [[ $platform == macos-arm64 ]]; then
         if [[ ! -d /Applications/Orca.app && ! -d $HOME/Applications/Orca.app ]]; then
             local target="$HOME/Applications/Orca.app"

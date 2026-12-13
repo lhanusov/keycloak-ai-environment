@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-opencode-orca
+description: OpenCode in an Orca worktree without bundled skills
+parent: tpl-opencode
+tools:
+  - orca
+repos:
+  - url: https://github.com/keycloak/keycloak.git
+    path: ~/keycloak
+workdir: ~/keycloak

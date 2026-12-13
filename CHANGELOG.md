@@ -2,6 +2,6 @@
 
 ## Initial release
 
-- Install from one small shell artifact on Linux x86_64, Linux ARM64, or Apple Silicon macOS. Setup downloads missing host tools and the upstream Orca recipe.
-- Run OpenCode in a coordinator sandbox and one isolated worker with OpenAI `gpt-6-luna` and reasoning effort `none`. isx MCP lets the coordinator launch the Keycloak worker template.
-- Register a native Orca automation for manual runs or a weekday 09:00 schedule. Its read-only smoke test lists unassigned issues in the private core-protocols Triage cell on the Keycloak bugs dashboard.
+- Run `./setup.sh` from a checkout or extracted source archive on Linux or Apple Silicon macOS.
+- Start a plain OpenCode session, develop with Keycloak AI Skills or delegate from a dedicated Orca coordinator.
+- Test worker provisioning from Orca Desktop or the CLI and optionally enable weekday runs. The private triage script is separate from setup.
