@@ -25,17 +25,16 @@ fi
 "$orca" vm recipe doctor keycloak-isx --repo-path "$project" --json | jq -e '.ok' >/dev/null ||
     stop 'Check the Keycloak coordinator recipe in Orca.'
 
-# Orca 1.4.305 names each recipe VM "<project> VM <last eight characters of owner_id>".
-# Check the owner and parent in isx before contacting any paired runtime.
+# The ISX recipe returns SSH. Orca keys its managed target by the full runtime ID.
 find_coordinator() {
-    local suffix
-    suffix=$(isx list --status=running --format=json | jq -er --arg parent tpl-keycloak-orca '
-        [.[] | select(.owner == "orca" and .parent == $parent and .mcp_client and .owner_id) | .owner_id]
+    local owner_id
+    owner_id=$(isx list --status=running --format=json | jq -er --arg parent tpl-keycloak-orca '
+        [.[] | select(.owner == "orca" and .parent == $parent and .mcp_client) | .owner_id | strings | select(length > 0)]
         | if length > 1 then error("Multiple Keycloak coordinators are running")
-          elif length == 1 then .[0][-8:] else "" end') || return 1
-    [[ -n $suffix ]] || return 0
-    "$orca" environment list --json | jq -er --arg suffix " VM $suffix" '
-        [.result.environments[] | select(.source == "ephemeral-vm" and (.name | endswith($suffix)))]
+          else .[0] // "" end') || return 1
+    [[ -n $owner_id ]] || return 0
+    "$orca" environment list --json | jq -er --arg target "runtime-ssh-$owner_id" '
+        [.result.environments[] | select(.orcadDeployment.sshTargetId == $target)]
         | if length > 1 then error("Ambiguous coordinator pairing")
           elif length == 1 then .[0].id else "" end'
 }

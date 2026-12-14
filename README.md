@@ -12,7 +12,7 @@ cd keycloak-ai-environment
 ./setup.sh
 ```
 
-1. Choose OpenCode in ISX. Connect OpenAI, Anthropic or both, plus GitHub for the public checkout. Approve `tpl-keycloak-opencode` for MCP delegation.
+1. Choose OpenCode in ISX. Connect OpenAI, Anthropic or both, plus GitHub for the public checkout. For OpenAI, the default ISX account needs an API key. ChatGPT sign-in works only with Codex. Approve `tpl-keycloak-opencode` for MCP delegation.
 2. In Orca Desktop settings, enable **General → Orca CLI** and **Experimental → Cloud VM**.
 3. When setup asks, create one worktree with **Run on → Keycloak coordinator** and wait for it to connect. Keep it for automations. Rerun `./setup.sh` to resume.
 

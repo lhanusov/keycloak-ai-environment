@@ -83,14 +83,27 @@ case "${choice:=openai}" in
     both) provider='openai, providers: anthropic'; accounts=(openai claude) ;;
     *) fail 'Choose openai, anthropic or both.' ;;
 esac
-configured=$(isx account list --format=json | jq -r '.[].namespace')
+configured_accounts() {
+    isx account list --format=json | jq -r '.[] | select(.default == true and .problem == null) | .namespace'
+}
+configured=$(configured_accounts)
 for account in "${accounts[@]}" github; do
     if ! grep -Fxq "$account" <<< "$configured"; then
         isx account add "$account"
+        configured=$(configured_accounts)
+        grep -Fxq "$account" <<< "$configured" ||
+            fail "No usable default $account account. Run 'isx account add $account' and rerun setup."
     fi
 done
-echo "$choice" > "$state_dir/provider"
 sed "s/provider: openai/provider: $provider/" "$repo/templates/tpl-opencode.yaml" > "$stage/tpl-opencode.yaml"
+# ISX lists ChatGPT sign-ins as complete but warns that OpenCode needs an API key.
+report=$(isx templates validate "$stage/tpl-opencode.yaml" --format=json) ||
+    fail "ISX could not validate the OpenCode template for $choice."
+if ! jq -e '.valid and all(.findings[]; .field != "tools" and .field != "accounts")' <<< "$report" >/dev/null; then
+    jq -r '.findings[].message' <<< "$report" >&2
+    fail "Check the default ISX accounts for $choice and rerun setup."
+fi
+echo "$choice" > "$state_dir/provider"
 
 # Replace only our own unmodified definitions.
 for name in "${templates[@]}"; do
@@ -108,13 +121,19 @@ for name in "${templates[@]}"; do
 done
 # A current child can hide a changed grandparent. Rebuild only our chain
 # from its first stale image, never unrelated templates on this laptop.
-isx templates list --format=json > "$stage/templates"
+first_stale_template() {
+    isx templates list --format=json | jq -er --args '
+        [.[] | select(.built and .version_outdated == false and
+            .definition_changed == false and .parent_rebuilt == false) | .name] as $current
+        | ($ARGS.positional - $current)[0] // ""' "${templates[@]}"
+}
+stale=$(first_stale_template)
 for i in "${!templates[@]}"; do
-    if ! jq -e --arg name "${templates[i]}" '
-        any(.[]; .name == $name and .built and
-            (.version_outdated or .definition_changed or .parent_rebuilt | not))
-    ' "$stage/templates" >/dev/null; then
+    if [[ ${templates[i]} == "$stale" ]]; then
         isx build "${templates[@]:i}"
+        # ISX also exits successfully when the user declines the rebuild.
+        stale=$(first_stale_template)
+        [[ -z $stale ]] || fail "$stale is missing or out of date. Rerun setup and accept the rebuild."
         break
     fi
 done
