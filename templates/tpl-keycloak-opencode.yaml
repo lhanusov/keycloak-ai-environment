@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
 name: tpl-keycloak-opencode
-description: Keycloak development and delegated tasks
-parent: tpl-opencode-orca
-tools:
-  - gh
-packages:
-  - java-25-openjdk-devel
+description: Keycloak development
+parent: tpl-java-opencode
+repos:
+  - url: https://github.com/keycloak/keycloak.git
+    path: ~/keycloak
+workdir: ~/keycloak
 skills:
   repo: lhanusov/keycloak-ai-skills
   ref: v0.5.4

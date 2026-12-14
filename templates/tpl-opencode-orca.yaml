@@ -1,10 +1,8 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
 name: tpl-opencode-orca
-description: OpenCode in an Orca worktree without bundled skills
+description: Blank Orca workspace
 parent: tpl-opencode
-tools:
-  - orca
 repos:
-  - url: https://github.com/keycloak/keycloak.git
-    path: ~/keycloak
-workdir: ~/keycloak
+  - host-source: ~/.local/share/keycloak-ai-environment/workspace
+    path: ~/workspace
+workdir: ~/workspace

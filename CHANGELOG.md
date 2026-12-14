@@ -2,6 +2,6 @@
 
 ## Initial release
 
-- Run `./setup.sh` from a checkout or extracted source archive on Linux or Apple Silicon macOS.
-- Start a plain OpenCode session, develop with Keycloak AI Skills or delegate from a dedicated Orca coordinator.
-- Test worker provisioning from Orca Desktop or the CLI and optionally enable weekday runs. The private triage script is separate from setup.
+- Install from one release script or run `./setup.sh` from source on Linux or Apple Silicon macOS.
+- Choose OpenAI, Anthropic or IBM Bob in OpenCode. Open a blank, Java, public Keycloak or opt-in private workspace in Orca and use IntelliJ remotely.
+- Run configurable scenarios on fresh ISX workers. Choose reports, human review or explicitly authorized draft PRs. Private triage remains a separate optional script.

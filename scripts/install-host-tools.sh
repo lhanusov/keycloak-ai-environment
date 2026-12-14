@@ -49,6 +49,10 @@ install_host_tools() {
         install_asset "$platform/isx" "$bin/isx"
     fi
     if ! have jq; then install_asset "$platform/jq" "$bin/jq"; fi
+    if ! have yq || ! yq --version | grep -q 'mikefarah/yq/.*v4\.'; then
+        install_asset "$platform/yq" "$app_dir/yq"
+        export PATH="$app_dir:$PATH"
+    fi
     if ! have isx-orca-recipe; then
         # These two upstream releases ship the same recipe.
         case "$(isx --version)" in

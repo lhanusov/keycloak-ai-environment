@@ -5,9 +5,8 @@ fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 repo=$(cd "$(dirname "$0")" && pwd -P)
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-worker=tpl-keycloak-opencode
 coordinator=tpl-keycloak-orca
-templates=(tpl-opencode tpl-opencode-orca "$worker" "$coordinator")
+source "$repo/scripts/profiles.sh"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
 mounted=false
 cleanup() {
@@ -22,27 +21,30 @@ case "${1:-}" in
     ''|--check) ;;
     *) fail 'Usage: ./setup.sh [--check]' ;;
 esac
-for name in "${templates[@]}"; do
-    [[ -s $repo/templates/$name.yaml ]] || fail "Missing templates/$name.yaml"
-done
-for file in setup.sh scripts/{install-host-tools.sh,setup-orca.sh,bundle-assets.tsv} orca.yaml prompts/coordinator.txt; do
-    [[ -s $repo/$file ]] || fail "Missing $file"
-    if [[ $file == *.sh ]]; then bash -n "$repo/$file"; fi
-done
+for file in "$repo/setup.sh" "$repo"/scripts/*.sh; do bash -n "$file"; done
 if [[ ${1:-} == --check ]]; then
+    have jq && have yq || fail 'The offline check needs jq and Mike Farah yq v4.'
+    choice=all bob=true public=public private=private
+    workers_dir="$repo/templates/workers"
+    scenarios_dir="$repo/scenarios"
+    models_file="$repo/config/models.yaml"
+    prepare_profiles
     if have isx; then
-        # Make parent definitions visible without touching the user's template registry.
         cd "$stage"
-        mkdir -p .incus-spawn/images
+        mkdir -p .incus-spawn/{images,tools}
+        isx tools validate "$repo/config/opencode-ibm-bob.yaml"
+        cp "$repo/config/opencode-ibm-bob.yaml" .incus-spawn/tools/
         for name in "${templates[@]}"; do
-            isx templates validate "$repo/templates/$name.yaml"
-            # isx ignores coordinator privileges in project-local templates.
-            if [[ $name != "$coordinator" ]]; then cp "$repo/templates/$name.yaml" .incus-spawn/images/; fi
+            isx templates validate "$stage/$name.yaml"
+            # Project-local definitions cannot include host sources or coordinator privileges.
+            if [[ $name != "$coordinator" ]]; then
+                yq 'del(.repos[] | select(has("host-source")))' "$stage/$name.yaml" > ".incus-spawn/images/$name.yaml"
+            fi
         done
     else
         echo 'Skipping template validation until isx is installed.'
     fi
-    echo 'Checked installer files and shell syntax.'
+    echo 'Checked installer files, templates and scenarios.'
     exit
 fi
 [[ $EUID != 0 ]] || fail 'Run setup as the developer, without sudo.'
@@ -63,7 +65,7 @@ source "$repo/scripts/install-host-tools.sh"
 install_host_tools
 
 if [[ ! -e $isx_config/.init-complete ]]; then
-    echo 'Choose OpenCode in isx init. A public GitHub account is sufficient.'
+    echo 'In isx init choose OpenCode, or Bob Shell for Bob only. Use a public-only GitHub account.'
     isx init
 fi
 if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-admin \
@@ -72,30 +74,90 @@ if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-ad
     exit
 fi
 
-if [[ -s $state_dir/provider ]]; then
-    choice=$(< "$state_dir/provider")
-else
-    read -r -p 'OpenCode provider (openai, anthropic, both) [openai] ' choice
-fi
-case "${choice:=openai}" in
-    openai) provider=openai; accounts=(openai) ;;
-    anthropic) provider=anthropic; accounts=(claude) ;;
-    both) provider='openai, providers: anthropic'; accounts=(openai claude) ;;
-    *) fail 'Choose openai, anthropic or both.' ;;
-esac
-configured_accounts() {
-    isx account list --format=json | jq -r '.[] | select(.default == true and .problem == null) | .namespace'
+config_dir="$HOME/.config/keycloak-ai-environment"
+settings="$config_dir/settings.yaml"
+workers_dir="$config_dir/workers"
+scenarios_dir="$config_dir/scenarios"
+models_file="$config_dir/models.yaml"
+mkdir -p "$workers_dir" "$scenarios_dir" "$isx_config/tools"
+
+# Refresh installer defaults only while the local copy is unchanged.
+install_default() {
+    local source=$1 destination=$2 saved=${3:-"$state_dir/defaults/${1##*/}"}
+    mkdir -p "$state_dir/defaults"
+    if [[ ! -e $destination ]] || cmp -s "$saved" "$destination"; then
+        cp "$source" "$destination"
+        cp "$source" "$saved"
+    elif ! cmp -s "$source" "$destination"; then
+        echo "Keeping local changes in $destination."
+    fi
 }
-configured=$(configured_accounts)
-for account in "${accounts[@]}" github; do
-    if ! grep -Fxq "$account" <<< "$configured"; then
+
+if [[ -e $settings ]]; then
+    choice=$(yq -er '.provider' "$settings")
+else
+    read -r -p 'OpenCode (openai, anthropic, both, ibm-bob, all) [openai] ' choice
+fi
+bob=false
+case "${choice:=openai}" in
+    openai) accounts=(openai) ;;
+    anthropic) accounts=(claude) ;;
+    both) accounts=(openai claude) ;;
+    ibm-bob|bob) choice=ibm-bob; accounts=(bob); bob=true ;;
+    all) accounts=(openai claude bob); bob=true ;;
+    *) fail 'Choose openai, anthropic, both, ibm-bob or all.' ;;
+esac
+list_accounts() {
+    isx account list --format=json | jq -c '[.[] | select(.problem == null) | {namespace,account,default}]'
+}
+has_account() {
+    jq -e --arg ns "$1" --arg name "${2:-}" '
+        any(.[]; .namespace == $ns and (if $name == "" then .default else .account == $name end))' \
+        <<< "$available" >/dev/null
+}
+available=$(list_accounts)
+for account in "${accounts[@]}"; do
+    if ! has_account "$account"; then
         isx account add "$account"
-        configured=$(configured_accounts)
-        grep -Fxq "$account" <<< "$configured" ||
-            fail "No usable default $account account. Run 'isx account add $account' and rerun setup."
+        available=$(list_accounts)
+        has_account "$account" || fail "No usable default $account account. Rerun setup after configuring it."
     fi
 done
-sed "s/provider: openai/provider: $provider/" "$repo/templates/tpl-opencode.yaml" > "$stage/tpl-opencode.yaml"
+if [[ -e $settings ]]; then
+    public=$(yq -er '.github' "$settings")
+    private=$(yq -r '.private_github // ""' "$settings")
+else
+    if ! has_account github; then
+        isx account add github
+        available=$(list_accounts)
+    fi
+    echo 'Use a GitHub account restricted to public repositories for ordinary workspaces.'
+    jq -r '.[] | select(.namespace == "github") | "  " + .account' <<< "$available"
+    read -r -p 'Public-only GitHub account name: ' public
+    read -r -p 'Separate private GitHub account name (Enter to skip): ' private
+fi
+[[ -n $public && $public != inherit ]] && has_account github "$public" ||
+    fail 'Select a public-only ISX GitHub account. Add one with isx account add github.'
+if [[ -n $private ]]; then
+    [[ $private != "$public" && $private != inherit ]] && has_account github "$private" ||
+        fail 'Add a separate private account with isx account add github.'
+fi
+
+if $bob; then
+    install_default "$repo/config/opencode-ibm-bob.yaml" "$isx_config/tools/opencode-ibm-bob.yaml"
+    isx tools validate "$isx_config/tools/opencode-ibm-bob.yaml"
+fi
+install_default "$repo/config/models.yaml" "$models_file"
+for file in "$repo"/templates/workers/*.yaml; do install_default "$file" "$workers_dir/${file##*/}"; done
+for file in "$repo"/scenarios/*; do
+    # A deleted scenario must stay deleted on the next run.
+    if [[ -e $scenarios_dir/${file##*/} || ! -e $state_dir/defaults/${file##*/} ]]; then
+        install_default "$file" "$scenarios_dir/${file##*/}"
+    fi
+done
+install_default "$repo/scripts/idea.sh" "$HOME/.local/bin/keycloak-idea"
+prepare_profiles
+
 # ISX lists ChatGPT sign-ins as complete but warns that OpenCode needs an API key.
 report=$(isx templates validate "$stage/tpl-opencode.yaml" --format=json) ||
     fail "ISX could not validate the OpenCode template for $choice."
@@ -103,14 +165,39 @@ if ! jq -e '.valid and all(.findings[]; .field != "tools" and .field != "account
     jq -r '.findings[].message' <<< "$report" >&2
     fail "Check the default ISX accounts for $choice and rerun setup."
 fi
-echo "$choice" > "$state_dir/provider"
+if [[ ! -e $settings ]]; then
+    jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
+        '{provider:$provider, github:$github, private_github:$private}' | yq -p=json -o=yaml > "$settings"
+fi
+
+# Orca links the sandbox to the local project by GitHub identity. Only ISX
+# needs the actual checkout. A blank host-source exports no remote or files.
+projects=()
+prepare_project() {
+    local project="$app_dir/$1" origin="https://github.com/$2.git"
+    if [[ ! -e $project && ! -L $project ]]; then
+        git init -q -b main "$project"
+        git -C "$project" -c user.name=Workspace -c user.email=workspace@localhost \
+            commit --allow-empty -qm "Initialize blank workspace"
+        git -C "$project" config remote.origin.url "$origin"
+        git -C "$project" config remote.origin.skipDefaultUpdate true
+        git -C "$project" config push.default nothing
+    fi
+    [[ -d $project/.git && ! -L $project && $(git -C "$project" config --get remote.origin.url) == "$origin" ]] ||
+        fail "Expected $origin in $project."
+    projects+=("$project")
+}
+prepare_project workspace lhanusov/keycloak-ai-environment
+prepare_project keycloak keycloak/keycloak
+if [[ -n $private ]]; then prepare_project keycloak-private keycloak/keycloak-private; fi
+[[ $(git -C "$app_dir/workspace" rev-list --count --branches --tags) == 1 &&
+    -z $(git -C "$app_dir/workspace" ls-tree HEAD) ]] || fail "Expected an empty seed repository at $app_dir/workspace."
 
 # Replace only our own unmodified definitions.
 for name in "${templates[@]}"; do
     target="$isx_config/images/$name.yaml"
     previous="$state_dir/templates/$name.yaml"
-    desired="$repo/templates/$name.yaml"
-    if [[ $name == tpl-opencode ]]; then desired="$stage/$name.yaml"; fi
+    desired="$stage/$name.yaml"
     if [[ ! -e $target ]]; then
         isx templates new "$name" --from "$desired"
     elif ! cmp -s "$desired" "$target"; then
@@ -119,37 +206,37 @@ for name in "${templates[@]}"; do
     fi
     cp "$desired" "$previous"
 done
-# A current child can hide a changed grandparent. Rebuild only our chain
-# from its first stale image, never unrelated templates on this laptop.
-first_stale_template() {
-    isx templates list --format=json | jq -er --args '
-        [.[] | select(.built and .version_outdated == false and
-            .definition_changed == false and .parent_rebuilt == false) | .name] as $current
-        | ($ARGS.positional - $current)[0] // ""' "${templates[@]}"
+# Include the descendants of each changed template, leaving unrelated branches alone.
+current_templates() {
+    isx templates list --format=json | jq -r '
+        .[] | select(.built and .version_outdated == false and
+            .definition_changed == false and .parent_rebuilt == false) | .name'
 }
-stale=$(first_stale_template)
-for i in "${!templates[@]}"; do
-    if [[ ${templates[i]} == "$stale" ]]; then
-        isx build "${templates[@]:i}"
-        # ISX also exits successfully when the user declines the rebuild.
-        stale=$(first_stale_template)
-        [[ -z $stale ]] || fail "$stale is missing or out of date. Rerun setup and accept the rebuild."
-        break
+current=$(current_templates)
+rebuild=()
+for name in "${templates[@]}"; do
+    parent=$(yq -r '.parent' "$stage/$name.yaml")
+    if ! grep -Fxq "$name" <<< "$current" || [[ " ${rebuild[*]-} " == *" $parent "* ]]; then
+        rebuild+=("$name")
     fi
 done
+if [[ -n ${rebuild[*]-} ]]; then
+    isx build "${rebuild[@]}"
+    # ISX returns success even when a user declines the rebuild.
+    current=$(current_templates)
+    for name in "${templates[@]}"; do
+        grep -Fxq "$name" <<< "$current" || fail "$name is missing or out of date. Rerun setup and accept the rebuild."
+    done
+fi
 printf 'Open a plain session with %q branch personal --from tpl-opencode\n' "$(command -v isx)"
-# The MCP step lists candidate templates still awaiting approval.
-worker_approved() {
-    isx init --plan --format=json | jq -e --arg worker "$worker" '
-        .[] | select(.step == "mcp") |
-        .state == "done" or (.state == "optional" and
-            all(.changes[]; split("[^A-Za-z0-9_-]+"; "") | index($worker) == null))
-    ' >/dev/null
+workers_approved() {
+    [[ -s $isx_config/mcp.yaml ]] && yq -o=json "$isx_config/mcp.yaml" |
+        jq -e --argjson required "$worker_names" '($required - (.templates // [])) == []' >/dev/null
 }
-if ! worker_approved; then
-    echo "In isx MCP setup, approve $worker for delegation."
+if ! workers_approved; then
+    echo "In ISX MCP setup, approve these workers for delegation: ${workers[*]}"
     isx mcp setup
-    worker_approved || fail "Confirm $worker with isx mcp setup, then rerun setup."
+    workers_approved || fail "Confirm ${workers[*]} with isx mcp setup, then rerun setup."
 fi
 
 # The recipe needs permission to retire its own instances. Never rewrite an
@@ -167,18 +254,10 @@ elif ! grep -Fxq "$permission" "$config"; then
     echo "Keep your drivers settings. Verify drivers.orca.destroy is true in $config."
 fi
 
-project="$app_dir/keycloak"
-if [[ ! -e $project && ! -L $project ]]; then
-    git clone --filter=blob:none https://github.com/keycloak/keycloak.git "$project"
+install_default "$repo/orca.yaml" "$app_dir/workspace/orca.yaml"
+# Reuse the previous installer's snapshot for the existing public checkout.
+install_default "$repo/config/orca-keycloak.yaml" "$app_dir/keycloak/orca.yaml" "$state_dir/orca.yaml"
+if [[ -n $private ]]; then
+    install_default "$repo/config/orca-keycloak-private.yaml" "$app_dir/keycloak-private/orca.yaml"
 fi
-[[ -d $project/.git && $(git -C "$project" rev-parse --show-toplevel) == "$(cd "$project" && pwd -P)" ]] &&
-    [[ $(git -C "$project" config --get remote.origin.url) == https://github.com/keycloak/keycloak.git ]] \
-    || fail "Expected a main Keycloak checkout at $project."
-if [[ ! -e $project/orca.yaml && ! -L $project/orca.yaml ]] ||
-        cmp -s "$state_dir/orca.yaml" "$project/orca.yaml"; then
-    cp "$repo/orca.yaml" "$project/orca.yaml"
-    cp "$repo/orca.yaml" "$state_dir/orca.yaml"
-elif ! cmp -s "$repo/orca.yaml" "$project/orca.yaml"; then
-    echo "Preserving the existing recipes in $project/orca.yaml."
-fi
-"$repo/scripts/setup-orca.sh" "$project"
+"$repo/scripts/setup-orca.sh" "$stage/jobs" "$state_dir" "${projects[@]}"

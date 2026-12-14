@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
 name: tpl-keycloak-orca
-description: Persistent coordinator for Keycloak automations
-parent: tpl-keycloak-opencode
+description: Persistent coordinator for Orca scenarios
+parent: tpl-opencode-orca
+tools:
+  - opencode: {provider: openai}
 coordinator:
-  control-over: [tpl-keycloak-opencode]
+  control-over: [tpl-worker-keycloak]
