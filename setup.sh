@@ -29,11 +29,14 @@ if [[ ${1:-} == --check ]]; then
     scenarios_dir="$repo/scenarios"
     models_file="$repo/config/models.yaml"
     prepare_profiles
+    yq -r '.files[0].content' "$repo/config/keycloak-private-triage.yaml" | bash -n
     if have isx; then
         cd "$stage"
         mkdir -p .incus-spawn/{images,tools}
-        isx tools validate "$repo/config/opencode-ibm-bob.yaml"
-        cp "$repo/config/opencode-ibm-bob.yaml" .incus-spawn/tools/
+        for tool in opencode-ibm-bob keycloak-private-triage; do
+            isx tools validate "$repo/config/$tool.yaml"
+            cp "$repo/config/$tool.yaml" .incus-spawn/tools/
+        done
         for name in "${templates[@]}"; do
             isx templates validate "$stage/$name.yaml"
             # Project-local definitions cannot include host sources or coordinator privileges.
@@ -143,16 +146,20 @@ if [[ -n $private ]]; then
         fail 'Add a separate private account with isx account add github.'
 fi
 
-if $bob; then
-    install_default "$repo/config/opencode-ibm-bob.yaml" "$isx_config/tools/opencode-ibm-bob.yaml"
-    isx tools validate "$isx_config/tools/opencode-ibm-bob.yaml"
-fi
+install_tool() {
+    install_default "$repo/config/$1.yaml" "$isx_config/tools/$1.yaml"
+    isx tools validate "$isx_config/tools/$1.yaml"
+}
+if $bob; then install_tool opencode-ibm-bob; fi
+if [[ -n $private ]]; then install_tool keycloak-private-triage; fi
 install_default "$repo/config/models.yaml" "$models_file"
 for file in "$repo"/templates/workers/*.yaml; do install_default "$file" "$workers_dir/${file##*/}"; done
-for file in "$repo"/scenarios/*; do
+mkdir -p "$state_dir/defaults/scenarios"
+for file in "$repo"/scenarios/*.yaml; do
     # A deleted scenario must stay deleted on the next run.
-    if [[ -e $scenarios_dir/${file##*/} || ! -e $state_dir/defaults/${file##*/} ]]; then
-        install_default "$file" "$scenarios_dir/${file##*/}"
+    snapshot="$state_dir/defaults/scenarios/${file##*/}"
+    if [[ -e $scenarios_dir/${file##*/} || ! -e $snapshot ]]; then
+        install_default "$file" "$scenarios_dir/${file##*/}" "$snapshot"
     fi
 done
 install_default "$repo/scripts/idea.sh" "$HOME/.local/bin/keycloak-idea"
@@ -233,7 +240,7 @@ workers_approved() {
     [[ -s $isx_config/mcp.yaml ]] && yq -o=json "$isx_config/mcp.yaml" |
         jq -e --argjson required "$worker_names" '($required - (.templates // [])) == []' >/dev/null
 }
-if ! workers_approved; then
+if [[ -s $stage/jobs ]] && ! workers_approved; then
     echo "In ISX MCP setup, approve these workers for delegation: ${workers[*]}"
     isx mcp setup
     workers_approved || fail "Confirm ${workers[*]} with isx mcp setup, then rerun setup."
@@ -254,10 +261,10 @@ elif ! grep -Fxq "$permission" "$config"; then
     echo "Keep your drivers settings. Verify drivers.orca.destroy is true in $config."
 fi
 
-install_default "$repo/orca.yaml" "$app_dir/workspace/orca.yaml"
+install_default "$stage/orca.yaml" "$app_dir/workspace/orca.yaml"
 # Reuse the previous installer's snapshot for the existing public checkout.
-install_default "$repo/config/orca-keycloak.yaml" "$app_dir/keycloak/orca.yaml" "$state_dir/orca.yaml"
+install_default "$stage/orca-keycloak.yaml" "$app_dir/keycloak/orca.yaml" "$state_dir/orca.yaml"
 if [[ -n $private ]]; then
-    install_default "$repo/config/orca-keycloak-private.yaml" "$app_dir/keycloak-private/orca.yaml"
+    install_default "$stage/orca-keycloak-private.yaml" "$app_dir/keycloak-private/orca.yaml"
 fi
 "$repo/scripts/setup-orca.sh" "$stage/jobs" "$state_dir" "${projects[@]}"

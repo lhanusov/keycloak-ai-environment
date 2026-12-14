@@ -26,6 +26,10 @@ for path in "$@"; do
         "$orca" repo add --path "$path" --json >/dev/null
     fi
 done
+if [[ ! -s $jobs && ! -d $state_dir/jobs ]]; then
+    echo 'Interactive workspaces are ready. Private triage requires a separate private GitHub account.'
+    exit
+fi
 "$orca" vm recipe doctor keycloak-isx --repo-path "$project" --json | jq -e '.ok' >/dev/null ||
     stop 'Check the Keycloak coordinator recipe in Orca.'
 

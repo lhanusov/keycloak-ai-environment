@@ -1,5 +1,0 @@
-name: Keycloak worker smoke test
-worker: tpl-worker-keycloak
-mode: report
-model: report
-schedule: '0 9 * * 1-5'

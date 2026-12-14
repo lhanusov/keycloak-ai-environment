@@ -1,3 +1,4 @@
 name: tpl-worker-private
 description: Private Keycloak tasks
 parent: tpl-keycloak-private
+tools: [keycloak-private-triage]

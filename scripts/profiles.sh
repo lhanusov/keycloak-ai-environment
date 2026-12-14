@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 # Sourced by setup.sh. Render the selected profile before asking ISX to install it.
+orca_recipe() {
+    local command='env PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" isx-orca-recipe'
+    cat <<EOF
+  - id: $1
+    name: $2
+    create: $command create --from $3
+    suspend: $command suspend
+    resume: $command resume
+    destroy: $command destroy
+EOF
+}
+
 render_template() {
     local name=$1 role= file="$repo/templates/$1.yaml"
     case "$name" in
@@ -30,7 +42,7 @@ render_template() {
 }
 
 prepare_profiles() {
-    local file name parent
+    local file name parent legacy_task
     provider=$choice
     if [[ $choice == both || $choice == all ]]; then provider=openai; fi
     models=$(yq -o=json "$models_file" | jq -ce --arg provider "$provider" '.[$provider] | objects')
@@ -55,14 +67,39 @@ prepare_profiles() {
     templates+=("${workers[@]}" "$coordinator")
     for name in "${templates[@]}"; do render_template "$name"; done
 
+    # Orca needs the recipes in each project's own main checkout.
+    {
+        echo 'environmentRecipes:'
+        orca_recipe opencode-isx OpenCode tpl-opencode-orca
+        orca_recipe java-isx 'GitHub and Java' tpl-java-orca
+        orca_recipe keycloak-isx 'Keycloak coordinator' "$coordinator"
+    } > "$stage/orca.yaml"
+    {
+        echo 'environmentRecipes:'
+        orca_recipe keycloak-dev 'Keycloak development' tpl-keycloak-opencode
+    } > "$stage/orca-keycloak.yaml"
+    if [[ -n $private ]]; then
+        {
+            echo 'environmentRecipes:'
+            orca_recipe keycloak-private 'Keycloak private' tpl-keycloak-private
+        } > "$stage/orca-keycloak-private.yaml"
+    fi
+
     # Resolve every scenario before registering any of them.
     : > "$stage/jobs"
     for file in "$scenarios_dir"/*.yaml; do
         [[ -e $file ]] || continue
-        [[ -s ${file%.yaml}.md ]] || fail "Missing task for $file."
+        name=${file##*/}
+        if [[ $name == keycloak-private-triage.yaml && -z $private ]]; then continue; fi
+        # Ignore retired examples only when both installed files are unchanged.
+        if [[ ! -e $repo/scenarios/$name && -f $state_dir/defaults/$name ]] &&
+            cmp -s "$file" "$state_dir/defaults/$name" &&
+            cmp -s "${file%.yaml}.md" "$state_dir/defaults/${name%.yaml}.md"; then continue; fi
+        legacy_task=
+        if [[ -s ${file%.yaml}.md ]]; then legacy_task=$(< "${file%.yaml}.md"); fi
         yq -o=json "$file" | jq -ce --argjson workers "$worker_names" --argjson models "$models" \
             --arg provider "$provider" --rawfile coordinator "$repo/prompts/coordinator.txt" \
-            --rawfile task "${file%.yaml}.md" -f "$repo/scripts/scenario.jq" >> "$stage/jobs" ||
+            --arg legacy_task "$legacy_task" -f "$repo/scripts/scenario.jq" >> "$stage/jobs" ||
             fail "Check $file."
     done
     jq -es 'length == (unique_by(.name) | length)' "$stage/jobs" >/dev/null ||

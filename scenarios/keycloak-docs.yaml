@@ -1,3 +1,0 @@
-name: Keycloak build instructions
-worker: tpl-worker-keycloak
-schedule: '0 10 * * 1'

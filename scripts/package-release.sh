@@ -7,12 +7,11 @@ if [[ $# != 1 || -t 1 ]]; then
 fi
 cd "$(dirname "$0")/.."
 tree=$(git rev-parse --verify --end-of-options "$1^{tree}")
-files=(setup.sh orca.yaml scripts/bundle-assets.tsv)
+files=(setup.sh scripts/bundle-assets.tsv)
 while IFS= read -r path; do
     case "$path" in
         scripts/package-release.sh) continue ;;
-        scripts/*.sh|scripts/*.jq|templates/*.yaml|config/*.yaml|config/*.json|\
-        scenarios/*.yaml|scenarios/*.md|prompts/*.txt|prompts/*.md) files+=("$path") ;;
+        scripts/*.sh|scripts/*.jq|templates/*.yaml|config/*.yaml|scenarios/*.yaml|prompts/*.txt) files+=("$path") ;;
     esac
 done < <(git ls-tree -r --name-only "$tree" -- scripts templates config scenarios prompts)
 

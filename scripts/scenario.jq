@@ -12,6 +12,8 @@ def policy:
     "Draft PR authorized only for \($repo). Verify the remote and base, run relevant tests, commit the requested changes on a new branch and push it to an authorized remote. Open a draft PR only. Never force push, merge or publish unrelated work. Stop on ambiguity or failed checks."
   else error("Expected mode report, review or draft-pr") end;
 
+.task //= $legacy_task |
+required("task") as $task |
 required("worker") as $worker |
 if ($workers | index($worker)) == null then error("Unavailable worker " + $worker) else . end |
 (if .model == null then {}

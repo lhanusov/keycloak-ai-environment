@@ -17,8 +17,8 @@ Only destroy_instance for this run's report-only worker after an unambiguous
 success, a saved report, no outstanding questions and no changed, untracked
 or committed work. Verify these conditions first. For all other outcomes,
 including failure or uncertain state, preserve the worker. When idle use
-stop_instance and keep it for follow-up. Report how to open it with
-keycloak-idea <instance> or resume using isx shell <instance> --task.
+stop_instance and keep it for follow-up. Report how to resume with
+isx shell <instance> --task or open the repo in Gateway via ISX F9.
 Use start_instance and send_message for further instructions. Never destroy
 a retained worker without explicit approval. Before retiring the coordinator,
 offer keep_instance to transfer retained work to the developer. Report any
