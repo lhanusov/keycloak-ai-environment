@@ -36,8 +36,8 @@ The only bundled scenario compares dashboard and GitHub triage counts and report
 It launches a fresh worker through the coordinator and saves the report inside ISX.
 The weekday 09:00 schedule starts disabled.
 
-Use an ISX build that supports OpenCode 2 delegation.
-The companion patch is developed separately.
+The installer pins ISX 0.6.4 for interactive sandboxes. Private triage requires an ISX build with OpenCode 2 delegation support.
+`--triage` checks that ISX MCP advertises a built, current OpenCode 2 worker before it installs the job.
 Approve the worker in ISX MCP and start the coordinator from `tpl-coordinator`.
 Create a Herdr workspace on that coordinator in `/home/agentuser/sandbox`.
 Run `./setup.sh --triage MACHINE WORKSPACE_ID` to install the dedicated scheduler configuration.

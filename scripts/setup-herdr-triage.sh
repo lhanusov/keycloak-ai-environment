@@ -31,8 +31,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-triage.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
 provider=$(yq -er '.provider' "$settings")
 worker_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
-python3 - "tpl-worker-keycloak-private$worker_suffix" <<'PYTHON' ||
-    fail 'Approve the private worker in ISX MCP and use a build with OpenCode 2 delegation.'
+if ! python3 - "tpl-worker-keycloak-private$worker_suffix" <<'PYTHON'
 import json
 import subprocess
 import sys
@@ -86,6 +85,9 @@ with subprocess.Popen(["isx", "mcp"], stdin=subprocess.PIPE,
             client.terminate()
         timeout.cancel()
 PYTHON
+then
+    fail 'ISX MCP does not advertise a ready OpenCode 2 private worker. Approve the worker and use an ISX build with OpenCode 2 delegation support.'
+fi
 job_dir="$config/automations"
 history_dir="$state/automations"
 mkdir -p "$job_dir" "$history_dir" "$app" "$bin"

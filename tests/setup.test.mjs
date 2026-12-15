@@ -52,10 +52,15 @@ function laptop(t) {
         echo '[{"name":"coordinator","parent":"tpl-coordinator","status":"running","mcp_client":true}]';;
       'exec coordinator') echo 'opencode v2.5.1';;
       'mcp ')
+        agents='[{"agent":"opencode"}]'
         while IFS= read -r line; do
           case "$(jq -r '.id' <<< "$line")" in
             1) echo '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"isx"}}}';;
-            2) echo '{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"templates":[{"template":"tpl-worker-keycloak-private","built":true,"tools":["opencode2"],"delegate_agents":[{"agent":"opencode"}]}]}}}';;
+            2) jq -e '.method == "tools/call" and .params.name == "list_templates"' <<< "$line" >/dev/null
+               jq -cn --argjson agents "\${DELEGATE_AGENTS:-$agents}" '
+                 {jsonrpc:"2.0",id:2,result:{structuredContent:{templates:[
+                   {template:"tpl-worker-keycloak-private",built:true,tools:["opencode2"],delegate_agents:$agents}
+                 ]}}}' ;;
           esac
         done;;
       'tools new'|'templates new')
@@ -147,6 +152,7 @@ test('configures the isolated Bifrost service and keeps triage bound to the coor
   assert.match(route, /tpl-worker-keycloak-private/)
   const triage = f.setup('', '--triage coordinator w1')
   assert.equal(triage.status, 0, triage.stderr)
+  assert.match(f.read('calls'), /^mcp$/m)
   assert.match(f.read('.local/share/keycloak-ai-environment/herdr/coordinator-herdr'), /--machine "coordinator"/)
   const job = f.read('.config/keycloak-ai-environment/herdr/automations/automations.yaml')
   assert.match(job, /workspace_id: w1/)
@@ -156,6 +162,20 @@ test('configures the isolated Bifrost service and keeps triage bound to the coor
   assert.equal(cleared.status, 0, cleared.stderr)
   assert.match(f.read('automations-calls'), /pause keycloak-private-triage/)
   assert.doesNotMatch(f.read(f.dir + '/config.yaml'), /tpl-worker-keycloak-private/)
+})
+
+test('blocks triage installation when the ISX release lacks OpenCode 2 delegation', t => {
+  const f = laptop(t)
+  const setup = f.setup('ibm-bob\npublic\nrestricted')
+  assert.equal(setup.status, 0, setup.stderr)
+  assert.match(setup.stdout, /Stock ISX 0\.6\.4 lacks this support/)
+  const triage = f.setup('', '--triage coordinator w1', { DELEGATE_AGENTS: '[]' })
+  assert.notEqual(triage.status, 0)
+  assert.match(triage.stderr, /ISX MCP does not advertise a ready OpenCode 2 private worker/)
+  assert.match(f.read('calls'), /^mcp$/m)
+  assert.ok(!existsSync(join(f.home, config, 'herdr/automations')))
+  assert.ok(!existsSync(join(f.home, '.local/bin/keycloak-herdr-automations')))
+  assert.ok(!existsSync(join(f.home, 'systemctl')))
 })
 
 test('configures IBM Bob without a Bifrost route', t => {

@@ -315,5 +315,6 @@ if [[ -n $private ]]; then
 fi
 echo 'Interactive templates built. Start one with isx branch personal --from tpl-opencode2-minimal.'
 if [[ -n $private ]]; then
-    echo 'To configure private triage, start the approved coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
+    echo 'Private triage requires an ISX build with OpenCode 2 delegation support. Stock ISX 0.6.4 lacks this support.'
+    echo 'With a compatible build, start the approved coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
 fi
