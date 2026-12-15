@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: pi-private
+description: Apply the laptop's private provider allowlist to Pi
+requires: [pi-routing]
+files:
+  - path: /etc/keycloak-ai/pi-private
+    content: |
+      private

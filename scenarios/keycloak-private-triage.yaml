@@ -1,7 +1,6 @@
 name: keycloak-private-triage
 worker: tpl-worker-keycloak-private
 mode: report
-model: report
 schedule: '0 9 * * 1-5'
 task: |
   Run only bash /usr/local/bin/keycloak-private-triage on the private worker.

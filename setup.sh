@@ -38,6 +38,7 @@ isx_config="$HOME/.config/incus-spawn"
 mkdir -p "$app_dir" "$state_dir/templates"
 source "$repo/scripts/install-host-tools.sh"
 install_host_tools
+isx tools show pi >/dev/null || fail 'Install an ISX release with built-in Pi support.'
 
 if [[ ! -e $isx_config/.init-complete ]]; then
     echo 'Initialize ISX with a public-only GitHub account.'
@@ -69,49 +70,30 @@ install_default() {
 }
 
 configure=false
-choice=openai public= private= gateway= managed_gateway=false
-saved_choice= saved_private= keycloak_suffix=
+choice=openai public= private= bob_instance= bob_team=
+saved_choice= saved_private= saved_engine= approved_before="[]" keycloak_suffix=
 if [[ -e $settings ]]; then
     choice=$(yq -er '.provider' "$settings")
-    managed_gateway=$(yq -r '.managed_gateway // false' "$settings")
-    gateway=$(yq -r '.gateway // ""' "$settings")
     public=$(yq -r '.github // ""' "$settings")
     private=$(yq -r '.private_github // ""' "$settings")
     keycloak_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
+    bob_instance=$(yq -r '.bob_instance // ""' "$settings")
+    bob_team=$(yq -r '.bob_team // ""' "$settings")
+    saved_engine=$(yq -r '.engine // ""' "$settings")
+    approved_before=$(yq -o=json -I=0 '.private_providers // []' "$settings")
     saved_choice=$choice
     saved_private=$private
 fi
 if [[ ! -e $settings || ${1:-} == --configure ]]; then
     configure=true
-    read -r -p "OpenCode (openai, anthropic, both, ibm-bob, all) [$choice] " answer
+    read -r -p "Pi providers (openai, anthropic, both, ibm-bob, openai+bob, anthropic+bob, all) [$choice] " answer
     choice=${answer:-$choice}
 else
     echo 'Using saved settings. Rerun with --configure to change providers or GitHub accounts.'
 fi
-case "$choice" in
-    openai|anthropic|both|ibm-bob|all) ;;
-    *) fail 'Select openai, anthropic, both, ibm-bob or all.' ;;
-esac
-if [[ $choice != ibm-bob ]]; then
-    if $configure; then
-        if [[ -z $gateway && $platform != macos-arm64 ]]; then
-            gateway=https://keycloak-bifrost.isx.internal/v1
-            managed_gateway=true
-        fi
-        read -r -p "Inference-only Bifrost URL ${gateway:+[$gateway]}: " answer
-        if [[ -n $answer && $answer != "$gateway" ]]; then
-            managed_gateway=false
-            gateway=$answer
-        fi
-    fi
-    [[ $gateway =~ ^https://[a-z0-9][a-z0-9.-]*\.internal/v1$ ]] ||
-        fail 'Use an inference-only ISX host route at https://NAME.internal/v1.'
-else
-    gateway=
-    managed_gateway=false
-fi
+selected=$(selected_providers "$choice") || exit 1
 list_accounts() {
-    isx account list --format=json | jq -c '[.[] | select(.problem == null) | {namespace,account,default}]'
+    isx account list --format=json | jq -c '[.[] | select(.problem == null) | {namespace,account,default,description}]'
 }
 has_account() {
     jq -e --arg ns "$1" --arg name "${2:-}" '
@@ -122,10 +104,35 @@ github_names() {
     jq -r '.[] | select(.namespace == "github" and .account != "inherit") | .account' <<< "$available"
 }
 available=$(list_accounts)
-if [[ $choice == all || $choice == ibm-bob ]] && ! has_account bob; then
-    isx account add bob
-    available=$(list_accounts)
-    has_account bob || fail 'Configure a usable default IBM Bob account in ISX.'
+for provider in $(jq -r '.[]' <<< "$selected"); do
+    namespace=$provider
+    case "$provider" in
+        anthropic) namespace=claude ;;
+        ibm-bob) namespace=bob ;;
+    esac
+    if ! has_account "$namespace" && $configure; then
+        isx account add "$namespace"
+        available=$(list_accounts)
+    fi
+    has_account "$namespace" || fail "Configure a usable default $namespace account with isx account add $namespace."
+    if [[ $provider == openai ]] && jq -e 'any(.[]; .namespace == "openai" and .default and
+        ((.description // "") | test("ChatGPT"; "i")))' <<< "$available" >/dev/null; then
+        fail 'Native Pi needs an OpenAI API key. Select an API-key account as the ISX default.'
+    fi
+    if [[ $provider == anthropic ]] && jq -e 'any(.[]; .namespace == "claude" and .default and
+        ((.description // "") | test("Vertex"; "i")))' <<< "$available" >/dev/null; then
+        fail 'Select an Anthropic API key or Claude OAuth account as the ISX default.'
+    fi
+done
+if jq -e 'index("ibm-bob") != null' <<< "$selected" >/dev/null; then
+    if $configure; then
+        read -r -p "IBM Bob instance ID${bob_instance:+ [$bob_instance]}: " answer
+        bob_instance=${answer:-$bob_instance}
+        read -r -p "IBM Bob team ID${bob_team:+ [$bob_team]}: " answer
+        bob_team=${answer:-$bob_team}
+    fi
+    [[ $bob_instance =~ ^[A-Za-z0-9_.:-]+$ && $bob_team =~ ^[A-Za-z0-9_.:-]+$ ]] ||
+        fail 'IBM Bob needs valid instance and team IDs. Run setup with --configure.'
 fi
 if $configure; then
     names=$(github_names)
@@ -173,23 +180,31 @@ for file in "$repo"/templates/workers/*.yaml; do
     [[ ${file##*/} != tpl-worker-keycloak-private.yaml || -n $private ]] || continue
     install_default "$file" "$workers_dir/${file##*/}"
 done
+policy_dir="$config_dir/private-policy"
+[[ ! -L $policy_dir ]] || fail 'Expected a regular private policy directory.'
+if [[ ! -d $policy_dir ]]; then mkdir -m 0755 "$policy_dir"; fi
+policy_file="$policy_dir/providers.json"
+[[ ! -L $policy_file ]] || fail 'Expected a regular private provider list.'
+if [[ ! -e $policy_file ]]; then
+    printf '[]\n' > "$policy_file"
+    chmod 0644 "$policy_file"
+fi
+if [[ -n $private ]]; then
+    approved=$(private_providers "$policy_file" "$selected")
+else
+    approved='[]'
+fi
 mkdir "$stage/templates"
 render_herdr_templates "$repo" "$stage/templates" "$public" "$private" "$workers_dir"
-custom_tools=(opencode2 opencode2-coordinator keycloak-node24 pnpm sandbox-idea)
-if [[ $choice != ibm-bob ]]; then
-    render_bifrost_tool "$gateway" "$choice" "$models_file" "$stage/opencode2-bifrost.yaml"
-    yq -i '.tools += ["opencode2-bifrost"]' "$stage/templates/tpl-opencode2-minimal.yaml"
-    custom_tools+=(opencode2-bifrost)
+configure_pi_templates "$stage/templates" "$models_file" "$selected" "$approved" "$policy_dir"
+render_pi_routing "$repo" "$models_file" "$selected" "$stage/pi-routing.yaml"
+custom_tools=(pi-routing pi-private pi-coordinator keycloak-node24 pnpm sandbox-idea)
+if jq -e 'index("ibm-bob") != null' <<< "$selected" >/dev/null; then
+    render_pi_bob "$repo" "$bob_instance" "$bob_team" "$stage/pi-ibm-bob.yaml"
+    yq -i '.tools += ["pi-ibm-bob"]' "$stage/templates/tpl-pi-minimal.yaml"
+    custom_tools+=(pi-ibm-bob)
 fi
-if [[ $choice == ibm-bob || $choice == all ]]; then
-    yq -i '.tools += ["opencode2-ibm-bob"]' "$stage/templates/tpl-opencode2-minimal.yaml"
-    custom_tools+=(opencode2-ibm-bob)
-fi
-set_herdr_model "$stage/templates/tpl-opencode2-minimal.yaml" general "$choice" "$models_file" set-if-unset
-set_herdr_model "$stage/templates/tpl-opencode2-dev.yaml" development "$choice" "$models_file"
-set_herdr_model "$stage/templates/tpl-coordinator.yaml" coordinator "$choice" "$models_file"
-
-templates=(tpl-opencode2-minimal tpl-opencode2-dev tpl-keycloak)
+templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak)
 if [[ -n $private ]]; then
     templates+=(tpl-keycloak-private)
     custom_tools+=(keycloak-private-triage)
@@ -242,7 +257,10 @@ check_owned() {
     fi
 }
 for name in "${custom_tools[@]}"; do
-    if [[ $name != opencode2-bifrost ]]; then cp "$repo/config/$name.yaml" "$stage/$name.yaml"; fi
+    case "$name" in
+        pi-routing|pi-ibm-bob) ;;
+        *) cp "$repo/config/$name.yaml" "$stage/$name.yaml" ;;
+    esac
     check_owned "$stage/$name.yaml" "$isx_config/tools/$name.yaml" "$state_dir/defaults/$name.yaml"
     isx tools validate "$stage/$name.yaml"
 done
@@ -271,12 +289,6 @@ for name in "${templates[@]}"; do
     cp "$target" "$state_dir/templates/$name.yaml"
 done
 
-if [[ $managed_gateway == true ]]; then
-    [[ $gateway == https://keycloak-bifrost.isx.internal/v1 ]] || fail 'Managed Bifrost requires its reserved ISX route.'
-    source "$repo/scripts/setup-bifrost.sh"
-    start_managed_bifrost
-fi
-
 current_templates() {
     isx templates list --format=json | jq -r '
         .[] | select(.built and .version_outdated == false and
@@ -297,24 +309,34 @@ for name in "${templates[@]}"; do
 done
 
 if [[ -f $config_dir/automations/automations.yaml ]] &&
-        [[ $saved_private != "$private" || $saved_choice != "$choice" ]]; then
+        [[ $saved_private != "$private" || $saved_choice != "$choice" ||
+           $saved_engine != pi || $approved_before != "$approved" ]]; then
     scheduler="$HOME/.local/bin/keycloak-herdr-automations"
     [[ -x $scheduler ]] || fail 'Pause the existing private triage job before changing its provider or account.'
-    "$scheduler" pause keycloak-private-triage
-    echo 'Private triage is paused after the account or provider change.'
+    managed_jobs="$config_dir/automations/managed-jobs"
+    if [[ -f $managed_jobs ]]; then
+        while IFS= read -r job; do
+            [[ $job =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail 'Invalid saved automation name.'
+            "$scheduler" pause "$job"
+        done < "$managed_jobs"
+    else
+        "$scheduler" pause keycloak-private-triage
+    fi
+    echo 'Private triage is paused after a configuration change.'
 fi
-jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" --arg gateway "$gateway" \
-    --argjson managed_gateway "$managed_gateway" --arg keycloak_suffix "$keycloak_suffix" \
-    '{provider:$provider,github:$github,private_github:$private,gateway:$gateway,
-      managed_gateway:$managed_gateway,keycloak_suffix:$keycloak_suffix}' |
+jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
+    --argjson approved "$approved" --arg suffix "$keycloak_suffix" \
+    --arg bob_instance "$bob_instance" --arg bob_team "$bob_team" \
+    '{engine:"pi",provider:$provider,github:$github,private_github:$private,
+      private_providers:$approved,keycloak_suffix:$suffix,bob_instance:$bob_instance,bob_team:$bob_team}' |
     yq -p=json -o=yaml > "$stage/settings.yaml"
 cp "$stage/settings.yaml" "$settings"
 if [[ -n $private ]]; then
     install_default "$repo/scenarios/keycloak-private-triage.yaml" "$scenarios_dir/keycloak-private-triage.yaml"
     if ! have herdr-automations; then install_asset "$platform/herdr-automations" "$HOME/.local/bin/herdr-automations"; fi
 fi
-echo 'Interactive templates built. Start one with isx branch personal --from tpl-opencode2-minimal.'
+echo 'Interactive templates built. Start one with isx branch personal --from tpl-pi-minimal.'
 if [[ -n $private ]]; then
-    echo 'Private triage requires an ISX build with OpenCode 2 delegation support. Stock ISX 0.6.4 lacks this support.'
-    echo 'With a compatible build, start the approved coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
+    echo "Private triage requires explicit provider approval in $policy_file."
+    echo 'Start the MCP-enabled coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
 fi

@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: pi-routing
+description: Local task routing for native Pi sessions
+requires: [pi]
+verify: |
+  pi --version | awk -F. '$1 == 1 && $2 >= 10 { supported = 1 } END { exit !supported }'
+run_as_user:
+  - mkdir -p "$HOME/sandbox"
+files:
+  - path: /home/agentuser/.pi/agent/extensions/keycloak-pi.js
+    content: ""
+  - path: /etc/keycloak-ai/pi-policy.json
+    content: ""

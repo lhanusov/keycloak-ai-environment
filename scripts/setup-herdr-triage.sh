@@ -6,6 +6,7 @@ machine=$1 workspace=$2
 [[ $machine =~ ^[A-Za-z0-9_-]+$ && $workspace =~ ^[A-Za-z0-9._:-]+$ ]] ||
     fail 'Invalid machine or workspace ID.'
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
+source "$repo/scripts/render-herdr-templates.sh"
 config="$HOME/.config/keycloak-ai-environment/herdr"
 app="$HOME/.local/share/keycloak-ai-environment/herdr"
 state="$HOME/.local/state/keycloak-ai-environment/herdr"
@@ -16,28 +17,53 @@ settings="$config/settings.yaml"
 for tool in isx herdr herdr-automations jq yq python3; do
     command -v "$tool" >/dev/null || fail "Install $tool with normal setup first."
 done
+workdir=/home/agentuser/sandbox
+job_dir="$config/automations"
+expected="$job_dir/automations.yaml"
 isx list --format=json | jq -e --arg machine "$machine" '
     any(.[]; .name == $machine and .parent == "tpl-coordinator" and
         .status == "running" and .mcp_client == true)' >/dev/null ||
     fail 'Select a running, MCP-enabled tpl-coordinator instance.'
-herdr --machine "$machine" workspace list | jq -e --arg workspace "$workspace" '
-    .result.workspaces // .workspaces // [] | any(.[]; .workspace_id == $workspace)' >/dev/null ||
-    fail 'Workspace does not exist on that Herdr machine.'
-isx exec "$machine" -- /usr/local/bin/opencode --version |
-    grep -Eq '^opencode v2\.' || fail 'Coordinator needs OpenCode 2.'
+herdr --machine "$machine" pane list --workspace "$workspace" | jq -e --arg workdir "$workdir" '
+    .result.panes // [] | any(.[]; .cwd == $workdir)' >/dev/null ||
+    fail 'Open a Herdr workspace in /home/agentuser/sandbox on the coordinator.'
+isx exec "$machine" -- bash -ec '
+    command -v pi >/dev/null
+    grep -qF "https://mcp.isx.internal/mcp" "$HOME/.pi/agent/mcp.json"
+    test -r "$HOME/.pi/agent/extensions/keycloak-coordinator.js"
+    test -r /mnt/keycloak-ai-policy/providers.json
+    test -d "$1"
+    ! git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1
+' _ "$workdir" || fail 'Coordinator needs the Pi coordinator tool, native ISX MCP registration, the private policy, and a non-Git sandbox.'
 
 umask 077
 stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-triage.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
 provider=$(yq -er '.provider' "$settings")
 worker_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
-if ! python3 - "tpl-worker-keycloak-private$worker_suffix" <<'PYTHON'
+selected=$(selected_providers "$provider")
+approved=$(private_providers "$config/private-policy/providers.json" "$selected")
+workers=()
+: >"$stage/jobs.jsonl"
+for scenario in "$config"/scenarios/*.yaml; do
+    [[ -f $scenario ]] || continue
+    KEYCLOAK_WORKER_SUFFIX="$worker_suffix" bash "$repo/scripts/render-herdr-automation.sh" "$scenario" \
+        "$workspace" "$workdir" "$provider" "$config/models.yaml" "$approved" >"$stage/job.yaml"
+    workers+=("$(yq -er '.worker' "$scenario")$worker_suffix")
+    yq -o=json -I=0 '.automations[0]' "$stage/job.yaml" >>"$stage/jobs.jsonl"
+done
+jq -se 'if length != (map(.name) | unique | length) then error("Scenario names must be unique")
+    else {backend:"herdr", automations:.} end' "$stage/jobs.jsonl" >"$stage/jobs.json"
+jq -r '.automations[].name' "$stage/jobs.json" >"$stage/managed-jobs"
+
+if [[ -s $stage/managed-jobs ]]; then
+    if ! python3 - "$machine" "${workers[@]}" <<'PYTHON'
 import json
 import subprocess
 import sys
 import threading
 
-with subprocess.Popen(["isx", "mcp"], stdin=subprocess.PIPE,
+with subprocess.Popen(["isx", "mcp", "--caller-instance", sys.argv[1]], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as client:
     timeout = threading.Timer(12, client.kill)
     timeout.start()
@@ -65,18 +91,20 @@ with subprocess.Popen(["isx", "mcp"], stdin=subprocess.PIPE,
             sys.exit(1)
         request("notifications/initialized", {})
         result = request("tools/call", {"name": "list_templates", "arguments": {}}, 2)
+        if result.get("isError"):
+            sys.exit(1)
         available = result.get("structuredContent")
-        if not available and result.get("content") and not result.get("isError"):
+        if not available and result.get("content"):
             available = json.loads(result["content"][0]["text"])
-        ready = any(
-            template.get("template") == sys.argv[1]
-            and template.get("built")
-            and not template.get("stale")
-            and "opencode2" in template.get("tools", [])
-            and any(a.get("agent") == "opencode" for a in template.get("delegate_agents", []))
+        ready = {
+            template["template"]
             for template in (available or {}).get("templates", [])
-        )
-        sys.exit(0 if ready else 1)
+            if template.get("built")
+            and not template.get("stale")
+            and {"pi", "pi-private"}.issubset(template.get("tools", []))
+            and any(a.get("agent") == "pi" for a in template.get("delegate_agents", []))
+        }
+        sys.exit(0 if set(sys.argv[2:]).issubset(ready) else 1)
     except (BrokenPipeError, ValueError, KeyError):
         sys.exit(1)
     finally:
@@ -85,10 +113,20 @@ with subprocess.Popen(["isx", "mcp"], stdin=subprocess.PIPE,
             client.terminate()
         timeout.cancel()
 PYTHON
-then
-    fail 'ISX MCP does not advertise a ready OpenCode 2 private worker. Approve the worker and use an ISX build with OpenCode 2 delegation support.'
+    then
+        fail 'The coordinator cannot delegate to every configured private Pi worker. Build the workers and approve them in ISX MCP.'
+    fi
+
+    catalog=$(isx exec "$machine" -- pi --list-models) || fail 'Cannot list the coordinator Pi models.'
+    while IFS=$'\t' read -r model thinking; do
+        awk -v provider="${model%%/*}" -v model="${model#*/}" -v thinking="$thinking" '
+            $1 == provider && $2 == model && (thinking == "off" || $5 == "yes") { available = 1 }
+            END { exit !available }
+        ' <<< "$catalog" || fail "Coordinator Pi does not advertise $model with $thinking thinking."
+    done < <(jq -r '.automations[].agent_args | [.[1], .[3]] | @tsv' "$stage/jobs.json")
+elif [[ ! -f $expected ]]; then
+    fail 'No scenario YAML files configured.'
 fi
-job_dir="$config/automations"
 history_dir="$state/automations"
 mkdir -p "$job_dir" "$history_dir" "$app" "$bin"
 cat > "$stage/coordinator-herdr" <<RUNNER
@@ -109,23 +147,46 @@ if [[ ! -x $HERDR_BIN_PATH ]]; then
 fi
 exec herdr-automations "$@"
 RUNNER
-expected="$job_dir/automations.yaml"
-KEYCLOAK_WORKER_SUFFIX="$worker_suffix" bash "$repo/scripts/render-herdr-automation.sh" "$config/scenarios/keycloak-private-triage.yaml" \
-    "$workspace" /home/agentuser/sandbox "$provider" "$config/models.yaml" >"$stage/rendered.yaml"
+owned="$job_dir/managed-jobs"
 # The add-on can modify pause and schedule settings after setup.
 if [[ -e $expected ]]; then
-    job=$(yq -er '.automations[0].name' "$stage/rendered.yaml")
     old_machine=$(cat "$job_dir/machine" 2>/dev/null || true)
-    old_workspace=$(job="$job" yq -r '.automations[] | select(.name == strenv(job)) | .workspace_id' "$expected")
-    [[ $old_machine == "$machine" && $old_workspace == "$workspace" ]] ||
+    [[ $old_machine == "$machine" ]] ||
         fail 'A different coordinator already owns this automation configuration.'
-    job="$job" rendered="$stage/rendered.yaml" yq '
-        load(strenv(rendered)).automations[0] as $fresh |
-        (.automations[] | select(.name == strenv(job))) |=
-            (.model = $fresh.model | .prompt = $fresh.prompt)
-    ' "$expected" >"$stage/automations.yaml"
+    if [[ -f $owned ]]; then
+        cp "$owned" "$stage/previous-jobs"
+    else
+        printf '%s\n' keycloak-private-triage >"$stage/previous-jobs"
+    fi
+    cp "$expected" "$stage/automations.yaml"
+    while IFS= read -r job; do
+        if ! grep -Fxq "$job" "$stage/managed-jobs"; then
+            job="$job" yq -i '(.automations[] | select(.name == strenv(job))).disabled = true' "$stage/automations.yaml"
+        fi
+    done <"$stage/previous-jobs"
+    while IFS= read -r job; do
+        existing=$(job="$job" yq -r '[.automations[] | select(.name == strenv(job))] | length' "$expected")
+        [[ $existing -le 1 ]] || fail "Duplicate Herdr job $job."
+        if [[ $existing == 1 ]]; then
+            grep -Fxq "$job" "$stage/previous-jobs" || fail "An unmanaged Herdr job already uses $job."
+            old_workspace=$(job="$job" yq -r '.automations[] | select(.name == strenv(job)) | .workspace_id' "$expected")
+            [[ $old_workspace == "$workspace" ]] || fail "Herdr job $job belongs to a different workspace."
+            job="$job" rendered="$stage/jobs.json" yq -i '
+                (load(strenv(rendered)).automations[] | select(.name == strenv(job))) as $fresh |
+                (.automations[] | select(.name == strenv(job))) |=
+                    (del(.model) | .agent = $fresh.agent | .agent_args = $fresh.agent_args | .prompt = $fresh.prompt)
+            ' "$stage/automations.yaml"
+        else
+            job="$job" rendered="$stage/jobs.json" yq -i '
+                .automations += [load(strenv(rendered)).automations[] | select(.name == strenv(job))]
+            ' "$stage/automations.yaml"
+        fi
+    done <"$stage/managed-jobs"
+    # Keep ownership of retired entries so restoring their YAML can reactivate them.
+    sort -u "$stage/previous-jobs" "$stage/managed-jobs" >"$stage/owned-jobs"
 else
-    mv "$stage/rendered.yaml" "$stage/automations.yaml"
+    yq -P -p=json -o=yaml "$stage/jobs.json" >"$stage/automations.yaml"
+    cp "$stage/managed-jobs" "$stage/owned-jobs"
     printf '%s\n' "$machine" >"$stage/machine"
 fi
 for entry in coordinator-herdr keycloak-herdr-automations; do
@@ -141,6 +202,9 @@ if [[ -e $stage/machine ]]; then
 fi
 if ! cmp -s "$stage/automations.yaml" "$expected"; then
     install -m 0600 "$stage/automations.yaml" "$expected"
+fi
+if ! cmp -s "$stage/owned-jobs" "$owned"; then
+    install -m 0600 "$stage/owned-jobs" "$owned"
 fi
 "$bin/keycloak-herdr-automations" list --json >/dev/null
 if [[ $(uname -s) == Linux ]]; then
@@ -167,4 +231,6 @@ UNIT
 else
     echo 'To run the scheduler in this login session, start keycloak-herdr-automations daemon.'
 fi
-echo 'Private triage is available through keycloak-herdr-automations run keycloak-private-triage.'
+if grep -Fxq keycloak-private-triage "$stage/managed-jobs"; then
+    echo 'Run private triage with keycloak-herdr-automations run keycloak-private-triage.'
+fi

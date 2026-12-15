@@ -1,7 +1,0 @@
-# yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-opencode2-minimal
-description: OpenCode 2 in an empty sandbox
-parent: tpl-minimal
-tools: [herdr, opencode2]
-workdir: ~/sandbox
-default-action: opencode2:launch

@@ -5,7 +5,7 @@ render_herdr_templates() {
     local source_dir=$1 output_dir=$2 public_account=$3 private_account=${4:-}
     local worker_dir=${5:-"$source_dir/templates/workers"}
     local name worker_names file parent
-    local templates=(tpl-opencode2-minimal tpl-opencode2-dev tpl-keycloak tpl-coordinator)
+    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-coordinator)
     local workers=()
     if [[ -n $private_account ]]; then templates+=(tpl-keycloak-private); fi
     for file in "$worker_dir"/*.yaml; do
@@ -23,7 +23,7 @@ render_herdr_templates() {
         parent=$(yq -er '.parent' "$file")
         case "$parent" in
             tpl-keycloak-private) [[ -n $private_account ]] || continue ;;
-            tpl-opencode2-minimal|tpl-opencode2-dev|tpl-keycloak) ;;
+            tpl-pi-minimal|tpl-pi-dev|tpl-keycloak) ;;
             *) echo "Unsupported worker parent $parent in $file." >&2; return 1 ;;
         esac
         cp "$file" "$output_dir/$name.yaml"
@@ -31,7 +31,7 @@ render_herdr_templates() {
     done
     for name in "${templates[@]}"; do
         case "$name" in
-            tpl-opencode2-dev)
+            tpl-pi-dev)
                 account="$public_account" yq '.accounts.github = strenv(account)' \
                     "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
                 ;;
@@ -52,54 +52,76 @@ render_herdr_templates() {
 
 }
 
-render_bifrost_tool() {
-    local url=$1 provider=$2 models_file=$3 destination=$4
-    local providers root
-    [[ $url =~ ^https://[a-z0-9][a-z0-9.-]*\.internal/v1$ ]] || {
-        echo 'Expected an inference-only ISX endpoint at https://NAME.internal/v1.' >&2
-        return 1
-    }
-    case "$provider" in
-        openai|anthropic) providers=$(jq -nc --arg provider "$provider" '[$provider]');;
-        both|all) providers='["openai","anthropic"]';;
-        *) echo 'Select openai, anthropic or both for Bifrost.' >&2; return 1;;
+selected_providers() {
+    case "$1" in
+        openai|anthropic|ibm-bob) jq -nc --arg provider "$1" '[$provider]' ;;
+        both) echo '["openai","anthropic"]' ;;
+        openai+bob) echo '["openai","ibm-bob"]' ;;
+        anthropic+bob) echo '["anthropic","ibm-bob"]' ;;
+        all) echo '["openai","anthropic","ibm-bob"]' ;;
+        *) echo 'Choose openai, anthropic, both, ibm-bob, openai+bob, anthropic+bob or all.' >&2; return 1 ;;
     esac
-    root=$(yq -o=json "$models_file" | jq -ce --arg url "$url" --argjson providers "$providers" '
-        . as $profiles |
-        [$providers[] as $provider | $profiles[$provider][] |
-          if (.model | type) != "string" or (.model | test("^[A-Za-z0-9._:/-]+$") | not)
-          then error("Invalid model ID") else . end |
-          ($provider + "/" + .model) as $id |
-          {id:$id, effort:.effort}] |
-        group_by(.id) | map(.[0].id as $id |
-          (map(.effort | select(. != null)) | unique | map(
-              if type != "string" or (test("^[a-z][a-z0-9-]*$") | not) then error("Invalid model effort") else . end |
-              {id:.,body:{reasoning_effort:.}})) as $variants |
-          {key:$id,value:({name:$id} + if ($variants | length) > 0 then {variants:$variants} else {} end)}) |
-        from_entries |
-        {providers:{bifrost:{
-            name:"Local Bifrost",
-            package:"@opencode/ai/providers/openai-compatible",
-            settings:{baseURL:$url},
-            headers:{"X-Isx-Instance-Secret":"{file:/run/isx/instance-secret}"},
-            models:.
-        }}}') || return
-    jq -n --arg content "$root" '{
-        name:"opencode2-bifrost", requires:["opencode2"],
-        files:[{path:"/home/agentuser/.config/opencode/opencode.json",
-            owner:"agentuser:agentuser",content:($content + "\n")}]
-    }' | yq -p=json -o=yaml > "$destination"
 }
 
-set_herdr_model() {
-    local file=$1 role=$2 provider=$3 models_file=$4 strategy=${5:-set} model
-    case "$provider" in both|all) provider=openai ;; esac
-    model=$(yq -o=json "$models_file" | jq -er --arg provider "$provider" --arg role "$role" '
-        .[$provider][$role] |
-        if (.model | type) != "string" or (.model | test("^[A-Za-z0-9._:/-]+$") | not)
-        then error("Missing or invalid model for " + $role) else . end |
-        (if $provider == "ibm-bob" then "" else "bifrost/" end) +
-        $provider + "/" + .model + (if .effort then "#" + .effort else "" end)') || return
-    model="$model" strategy="$strategy" yq -i '.env += [{"name": "ISX_OPENCODE_MODEL",
-        "value": strenv(model), "strategy": strenv(strategy)}]' "$file"
+private_providers() {
+    jq -ce --argjson selected "$2" '
+        if type != "array" then error("Private providers must be a JSON array")
+        elif any(.[]; IN("openai", "anthropic", "ibm-bob") | not)
+        then error("Private providers must be openai, anthropic, or ibm-bob")
+        else reduce .[] as $provider ([];
+            if ($selected | index($provider)) == null or index($provider) != null
+            then . else . + [$provider] end)
+        end' "$1"
+}
+
+configure_pi_templates() {
+    local output=$1 models=$2 selected=$3 approved=$4 policy_dir=$5
+    local public_tool name providers role
+    public_tool=$(pi_tool "$selected" "$models" general) || return
+    # ISX accepts one default provider and a space-delimited list of additional managed providers.
+    pi_tool="$public_tool" policy_dir="$policy_dir" yq -i '
+        .tools |= map(select(. != "pi")) | .tools += [env(pi_tool)] |
+        .["host-resources"] = [{"source": strenv(policy_dir), "path": "/mnt/keycloak-ai-policy", "mode": "readonly"}]
+    ' "$output/tpl-pi-minimal.yaml"
+    for name in tpl-pi-dev tpl-coordinator tpl-keycloak-private; do
+        [[ -f $output/$name.yaml ]] || continue
+        providers=$approved role=development
+        case "$name" in
+            tpl-pi-dev) providers=$selected ;;
+            tpl-coordinator) role=coordinator ;;
+        esac
+        pi_tool=$(pi_tool "$providers" "$models" "$role") || return
+        pi_tool="$pi_tool" yq -i '.tools += [env(pi_tool)]' "$output/$name.yaml"
+    done
+}
+
+pi_tool() {
+    local selected=$1 models=$2 role=$3
+    yq -o=json "$models" | jq -ce --argjson selected "$selected" --arg role "$role" '
+        . as $models |
+        ($selected[0] // "restricted") as $provider |
+        {pi: {provider: $provider, providers: (
+            $selected[1:] | map(select(. != "ibm-bob")) | if length == 0 then null else join(" ") end
+        ), model: ($models[$provider][$role].model // null), effort: ($models[$provider][$role].effort // null)}}'
+}
+
+render_pi_routing() {
+    local repo=$1 models=$2 selected=$3 destination=$4 policy
+    policy=$(yq -o=json "$models" | jq -ce --argjson providers "$selected" '
+        . as $models | {providers:$providers, models:$models} |
+        if any($providers[]; $models[.] | type != "object")
+        then error("A selected provider is missing from the model map")
+        else . end')
+    policy="$policy" router="$repo/config/pi-router.js" yq '
+        .files[0].content = load_str(strenv(router)) |
+        .files[1].content = strenv(policy)
+    ' "$repo/config/pi-routing.yaml" > "$destination"
+}
+
+render_pi_bob() {
+    local repo=$1 instance=$2 team=$3 destination=$4
+    instance="$instance" team="$team" yq '
+        (.env[] | select(.name == "IBM_BOB_INSTANCE_ID").value) = strenv(instance) |
+        (.env[] | select(.name == "IBM_BOB_TEAM_ID").value) = strenv(team)
+    ' "$repo/config/pi-ibm-bob.yaml" > "$destination"
 }

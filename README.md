@@ -1,56 +1,40 @@
 # Keycloak AI Environment
 
-Run OpenCode 2 in ISX sandboxes, connect through Herdr TUI, and open development files in IntelliJ through JetBrains Gateway.
+Run Pi in ISX sandboxes from Herdr TUI or the CLI. Open development files in IntelliJ through JetBrains Gateway.
 
 ## Install
 
-On a Linux laptop with rootless Podman and a systemd user session, run the release installer or `./setup.sh`.
-Run it as your desktop user.
-Choose OpenAI, Anthropic, IBM Bob, or a combination, then select a public-only ISX GitHub account and optional separate private account.
+Run the release installer or `./setup.sh` as your desktop user. Setup installs ISX 0.6.4 and Herdr 0.9.5 where needed, then builds the templates. On Apple Silicon macOS 15+, install Herdr TUI first.
 
-Setup installs pinned ISX and Herdr binaries when needed.
-For OpenAI and Anthropic, accept the suggested Bifrost URL to install the local gateway and its inference-only ISX route.
-Add your provider keys to the Bifrost dashboard at `http://127.0.0.1:18080`.
-Bob-only setup uses the ISX Bob account and the pinned OpenCode 2 plugin.
+Choose OpenAI, Anthropic, IBM Bob, or a combination. ISX provides the credentials. OpenAI needs an ISX API-key account. Bob uses pi-bob 0.2.7 and asks for the instance and team IDs used to route inference. Select a public-only ISX GitHub account and, optionally, a separate private account.
 
-On Apple Silicon macOS 15+, install Herdr TUI first.
-For OpenAI or Anthropic, provide the URL of an existing inference-only ISX host route.
-If a Keycloak template name already belongs to you, setup preserves it and uses a `-herdr` name for the new branch.
-
-## Start working
-
-| Template | Includes |
+| Start from | Includes |
 | --- | --- |
-| `tpl-opencode2-minimal` | OpenCode 2 in an empty `~/sandbox` |
-| `tpl-opencode2-dev` | OpenCode 2, Java, Maven, Node.js, pnpm, Podman, review tools and IntelliJ |
-| `tpl-keycloak` | Dev tools, public Keycloak checkout and Keycloak AI Skills |
-| `tpl-keycloak-private` | Public and private Keycloak checkouts with a separate account |
+| `tpl-pi-minimal` | Pi and Herdr in an empty `~/sandbox` |
+| `tpl-pi-dev` | Empty sandbox with Java, Maven, Node, pnpm, Podman, review tools and IntelliJ |
+| `tpl-keycloak` | Public Keycloak checkout and Keycloak AI Skills |
+| `tpl-keycloak-private` | Public and private Keycloak checkouts with separate credentials |
 
-Run `isx branch personal --from tpl-opencode2-minimal`, then find the machine in Herdr.
-Resume from the CLI with `isx run personal`.
-In ISX, press F9 on a development instance and choose the Gateway action.
+Setup may append `-herdr` to Keycloak template names when a local definition already uses the original name.
 
-## Private triage
+## Work in a sandbox
 
-The only bundled scenario compares dashboard and GitHub triage counts and reports unassigned issue links.
-It launches a fresh worker through the coordinator and saves the report inside ISX.
-The weekday 09:00 schedule starts disabled.
+Run `isx branch personal --from tpl-pi-minimal` to start Pi from the CLI. In Herdr, open the registered machine and run `cd ~/sandbox && pi`. Use `pi --continue` in that workspace, or `isx run personal` from the laptop, to resume. In the ISX TUI, press F9 on a development instance for Gateway.
 
-The installer pins ISX 0.6.4 for interactive sandboxes. Private triage requires an ISX build with OpenCode 2 delegation support.
-`--triage` checks that ISX MCP advertises a built, current OpenCode 2 worker before it installs the job.
-Approve the worker in ISX MCP and start the coordinator from `tpl-coordinator`.
-Create a Herdr workspace on that coordinator in `/home/agentuser/sandbox`.
-Run `./setup.sh --triage MACHINE WORKSPACE_ID` to install the dedicated scheduler configuration.
-Use `keycloak-herdr-automations run keycloak-private-triage` for an on-demand run or `keycloak-herdr-automations resume keycloak-private-triage` to enable the schedule.
-On macOS, start `keycloak-herdr-automations daemon` in your login session for scheduled runs.
+New interactive sessions choose **Auto**. Pi displays the selected model and thinking level. Use `/model` to choose a model manually or return to `keycloak/auto`. Edit the role map in `~/.config/keycloak-ai-environment/herdr/models.yaml` and rerun setup to rebuild matching templates.
 
-## Configure and test
+## Private Keycloak triage
 
-Run `./setup.sh --configure` to change accounts or providers.
-Enter `-` at the private-account prompt to clear it and pause the managed triage job.
-Edit role defaults in `~/.config/keycloak-ai-environment/herdr/models.yaml`.
-Add a worker YAML file in `~/.config/keycloak-ai-environment/herdr/workers/` and approve the built template in ISX MCP.
-Use the [triage scenario](scenarios/keycloak-private-triage.yaml) as the starting point for a custom job.
+The private provider list starts empty. Edit `~/.config/keycloak-ai-environment/herdr/private-policy/providers.json` to approve a selected provider, for example `["openai"]`, then rerun setup. Pi reads this file through an ISX read-only mount for sessions with private context. For private text in a previously public Pi session, use `/private` before adding that context.
 
-Run `./setup.sh --check`, `node tests/setup.test.mjs` and `python3 tests/test_bifrost_relay.py`.
-Build the release artifact with `scripts/package-release.sh HEAD > keycloak-ai-environment-install.sh`.
+Approve the private worker in ISX MCP and run `isx branch coordinator --from tpl-coordinator --mcp-client`. Create a Herdr workspace there in `/home/agentuser/sandbox`. Run `./setup.sh --triage coordinator WORKSPACE_ID` to verify the scoped worker and configure the job.
+
+The job starts paused on a weekday 09:00 local schedule. Run it with `keycloak-herdr-automations run keycloak-private-triage` or enable scheduled runs with `keycloak-herdr-automations resume keycloak-private-triage`. Start `keycloak-herdr-automations daemon` in your login session on macOS.
+
+For another private report, copy the installed scenario YAML to a new file in the `scenarios/` configuration folder, give it a unique name and an approved private Pi worker, then rerun `--triage`. Each job uses its configured Pi model and thinking level.
+
+## Reconfigure and check
+
+Run `./setup.sh --configure` to change accounts or providers. Enter `-` at the private-account prompt to clear it and pause managed jobs. Retained instances keep their files.
+
+Run `./setup.sh --check` and `node --test tests/*.test.mjs`. To build a release installer from a committed tree, run `scripts/package-release.sh HEAD > keycloak-ai-environment-install.sh`.
