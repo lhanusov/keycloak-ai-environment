@@ -39,6 +39,20 @@ isx exec "$machine" -- bash -ec '
 umask 077
 stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-triage.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
+automation_list() {
+    local config_dir=$1
+    shift
+    HERDR_PLUGIN_CONFIG_DIR="$config_dir" HERDR_PLUGIN_STATE_DIR="$stage/validation-state" \
+        herdr-automations list "$@"
+}
+validate_automations() {
+    local config_dir=$1 listing diagnostics
+    listing=$(automation_list "$config_dir" --json) || fail 'Herdr could not read the staged automation configuration.'
+    diagnostics=$(jq -er '.invalid | arrays | map("\(.name) (line \(.line)): \(.message)") | join("\n")' \
+        <<< "$listing") ||
+        fail 'Herdr returned an unexpected automation validation result.'
+    [[ -z $diagnostics ]] || fail "$diagnostics"
+}
 provider=$(yq -er '.provider' "$settings")
 worker_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
 selected=$(selected_providers "$provider")
@@ -55,6 +69,9 @@ done
 jq -se 'if length != (map(.name) | unique | length) then error("Scenario names must be unique")
     else {backend:"herdr", automations:.} end' "$stage/jobs.jsonl" >"$stage/jobs.json"
 jq -r '.automations[].name' "$stage/jobs.json" >"$stage/managed-jobs"
+mkdir "$stage/incoming"
+yq -P -p=json -o=yaml "$stage/jobs.json" >"$stage/incoming/automations.yaml"
+validate_automations "$stage/incoming"
 
 if [[ -s $stage/managed-jobs ]]; then
     if ! python3 - "$machine" "${workers[@]}" <<'PYTHON'
@@ -117,18 +134,10 @@ PYTHON
         fail 'The coordinator cannot delegate to every configured private Pi worker. Build the workers and approve them in ISX MCP.'
     fi
 
-    catalog=$(isx exec "$machine" -- pi --list-models) || fail 'Cannot list the coordinator Pi models.'
-    while IFS=$'\t' read -r model thinking; do
-        awk -v provider="${model%%/*}" -v model="${model#*/}" -v thinking="$thinking" '
-            $1 == provider && $2 == model && (thinking == "off" || $5 == "yes") { available = 1 }
-            END { exit !available }
-        ' <<< "$catalog" || fail "Coordinator Pi does not advertise $model with $thinking thinking."
-    done < <(jq -r '.automations[].agent_args | [.[1], .[3]] | @tsv' "$stage/jobs.json")
+    python3 "$repo/scripts/check-pi-schedule-models.py" "$machine" "$stage/jobs.json"
 elif [[ ! -f $expected ]]; then
     fail 'No scenario YAML files configured.'
 fi
-history_dir="$state/automations"
-mkdir -p "$job_dir" "$history_dir" "$app" "$bin"
 cat > "$stage/coordinator-herdr" <<RUNNER
 #!/usr/bin/env bash
 unset HERDR_SESSION HERDR_SOCKET_PATH
@@ -159,6 +168,7 @@ if [[ -e $expected ]]; then
         printf '%s\n' keycloak-private-triage >"$stage/previous-jobs"
     fi
     cp "$expected" "$stage/automations.yaml"
+    existing_listing=$(automation_list "$job_dir" --json) || fail 'Herdr could not read the existing automation configuration.'
     while IFS= read -r job; do
         if ! grep -Fxq "$job" "$stage/managed-jobs"; then
             job="$job" yq -i '(.automations[] | select(.name == strenv(job))).disabled = true' "$stage/automations.yaml"
@@ -171,10 +181,14 @@ if [[ -e $expected ]]; then
             grep -Fxq "$job" "$stage/previous-jobs" || fail "An unmanaged Herdr job already uses $job."
             old_workspace=$(job="$job" yq -r '.automations[] | select(.name == strenv(job)) | .workspace_id' "$expected")
             [[ $old_workspace == "$workspace" ]] || fail "Herdr job $job belongs to a different workspace."
-            job="$job" rendered="$stage/jobs.json" yq -i '
+            repair_cron=$(jq -r --arg job "$job" 'any(.invalid[]; .name == $job and
+                (.message == ($job + ": missing cron") or (.message | startswith($job + ": invalid cron "))))' \
+                <<< "$existing_listing")
+            job="$job" repair_cron="$repair_cron" rendered="$stage/jobs.json" yq -i '
                 (load(strenv(rendered)).automations[] | select(.name == strenv(job))) as $fresh |
                 (.automations[] | select(.name == strenv(job))) |=
-                    (del(.model) | .agent = $fresh.agent | .agent_args = $fresh.agent_args | .prompt = $fresh.prompt)
+                    (del(.model) | .agent = $fresh.agent | .agent_args = $fresh.agent_args | .prompt = $fresh.prompt |
+                     with(select(env(repair_cron)); .cron = $fresh.cron))
             ' "$stage/automations.yaml"
         else
             job="$job" rendered="$stage/jobs.json" yq -i '
@@ -185,9 +199,26 @@ if [[ -e $expected ]]; then
     # Keep ownership of retired entries so restoring their YAML can reactivate them.
     sort -u "$stage/previous-jobs" "$stage/managed-jobs" >"$stage/owned-jobs"
 else
-    yq -P -p=json -o=yaml "$stage/jobs.json" >"$stage/automations.yaml"
+    cp "$stage/incoming/automations.yaml" "$stage/automations.yaml"
     cp "$stage/managed-jobs" "$stage/owned-jobs"
     printf '%s\n' "$machine" >"$stage/machine"
+fi
+validate_automations "$stage"
+if [[ $(wc -l < "$stage/managed-jobs") -gt 1 ]]; then
+    mkdir "$stage/schedules"
+    # Check the schedules as they would run once the managed jobs are resumed.
+    yq -o=json "$stage/automations.yaml" | jq --slurpfile planned "$stage/jobs.json" '
+        ($planned[0].automations | map(.name)) as $names |
+        .automations |= map(select(.name as $name | $names | index($name)) | .disabled = false)
+    ' >"$stage/schedules/automations.yaml"
+    duplicates=$(jq -r '.automations | group_by(.cron | split(" ") | map(select(length > 0))) |
+        .[] | select(length > 1) | map(.name) | join(", ")' "$stage/schedules/automations.yaml")
+    [[ -z $duplicates ]] || fail "Stagger the overlapping schedules for $duplicates."
+    schedule_report=$(automation_list "$stage/schedules") || fail 'Herdr could not check for overlapping schedules.'
+    clashes=$(awk '/^Running together \(Herdr starts them all in parallel\):$/ { found=1; next }
+        found && /^  / { print; next } found { exit }' <<< "$schedule_report")
+    [[ -z $clashes ]] || fail "Stagger the overlapping schedules reported by Herdr.
+$clashes"
 fi
 for entry in coordinator-herdr keycloak-herdr-automations; do
     if [[ $entry == coordinator-herdr ]]; then target="$app/$entry"; else target="$bin/$entry"; fi
@@ -195,6 +226,31 @@ for entry in coordinator-herdr keycloak-herdr-automations; do
         fail "Existing file at $target."
     fi
 done
+unit= upgrade=false
+if [[ $(uname -s) == Linux ]]; then
+    units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    unit="$units/keycloak-ai-triage.service"
+    cat >"$stage/triage.service" <<'UNIT'
+[Unit]
+Description=Keycloak private triage scheduler
+
+[Service]
+ExecStart=%h/.local/bin/keycloak-herdr-automations daemon --standby
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+UNIT
+    [[ ! -L $unit ]] || fail "Existing service definition at $unit."
+    if [[ -e $unit ]] && ! cmp -s "$unit" "$stage/triage.service"; then
+        sed -e '/^ExecStart=/s/ --standby$//' -e 's/^Restart=always$/Restart=on-failure/' \
+            -e '/^RestartSec=10$/d' "$stage/triage.service" >"$stage/legacy.service"
+        cmp -s "$unit" "$stage/legacy.service" || fail "Existing service definition at $unit."
+        upgrade=true
+    fi
+fi
+mkdir -p "$job_dir" "$state/automations" "$app" "$bin"
 install -m 0755 "$stage/coordinator-herdr" "$app/coordinator-herdr"
 install -m 0755 "$stage/keycloak-herdr-automations" "$bin/keycloak-herdr-automations"
 if [[ -e $stage/machine ]]; then
@@ -206,30 +262,14 @@ fi
 if ! cmp -s "$stage/owned-jobs" "$owned"; then
     install -m 0600 "$stage/owned-jobs" "$owned"
 fi
-"$bin/keycloak-herdr-automations" list --json >/dev/null
-if [[ $(uname -s) == Linux ]]; then
-    units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-    unit="$units/keycloak-ai-triage.service"
+if [[ -n $unit ]]; then
     mkdir -p "$units"
-    cat >"$stage/triage.service" <<'UNIT'
-[Unit]
-Description=Keycloak private triage scheduler
-
-[Service]
-ExecStart=%h/.local/bin/keycloak-herdr-automations daemon
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-UNIT
-    if [[ -L $unit ]] || { [[ -e $unit ]] && ! cmp -s "$unit" "$stage/triage.service"; }; then
-        fail "Existing service definition at $unit."
-    fi
     install -m 0644 "$stage/triage.service" "$unit"
     systemctl --user daemon-reload
     systemctl --user enable --now keycloak-ai-triage.service
+    if $upgrade; then systemctl --user restart keycloak-ai-triage.service; fi
 else
-    echo 'To run the scheduler in this login session, start keycloak-herdr-automations daemon.'
+    echo 'To run the scheduler in this login session, start keycloak-herdr-automations daemon --standby.'
 fi
 if grep -Fxq keycloak-private-triage "$stage/managed-jobs"; then
     echo 'Run private triage with keycloak-herdr-automations run keycloak-private-triage.'

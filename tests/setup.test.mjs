@@ -38,6 +38,11 @@ function laptop(t) {
   f.stub('herdr-automations', `echo "$*" >> "$HOME/automations-calls"
     if [[ $1 == pause ]]; then
       job="$2" "${systemYq}" -i '(.automations[] | select(.name == strenv(job))).disabled = true' "$HERDR_PLUGIN_CONFIG_DIR/automations.yaml"
+    elif [[ $* == 'list --json' ]]; then
+      "${systemYq}" -o=json "$HERDR_PLUGIN_CONFIG_DIR/automations.yaml" | jq '{
+        invalid: [.automations[] | select(.cron == "broken") |
+          {name, line: 3, message: (.name + ": invalid cron (expected five fields)")}]
+      }'
     fi`)
   f.stub('isx', `
     dir="$HOME/.config/incus-spawn"
@@ -54,11 +59,27 @@ function laptop(t) {
       'validate '*) echo '{"valid":true}';;
       'list --format=json')
         echo '[{"name":"coordinator","parent":"tpl-coordinator","status":"running","mcp_client":true}]';;
-      'exec coordinator')
-        if [[ $4 == pi ]]; then
-          printf '%s\n' 'openai gpt-6-luna 400000 128000 yes yes' \
-            'anthropic claude-haiku-5-5 200000 64000 yes yes' 'ibm-bob premium 200000 8192 no no'
-        fi;;
+      'exec coordinator') :;;
+      'exec --stdin')
+        [[ $3 == coordinator && $* == *"--mode rpc --no-session --no-mcp --no-extensions --offline"* ]]
+        levels=
+        while IFS= read -r line; do
+          request=$(jq -r '.id' <<< "$line")
+          case "$(jq -r '.type' <<< "$line")" in
+            set_model)
+              case "$(jq -r '.provider + "/" + .modelId' <<< "$line")" in
+                openai/gpt-6-luna) levels='["off","low","medium","high","xhigh","max"]';;
+                anthropic/claude-haiku-5-5) levels='["off","low","medium","high"]';;
+                ibm-bob/premium) levels='["off"]';;
+                *) levels=;;
+              esac
+              jq -c --arg levels "$levels" \
+                '{type:"response",id,success:($levels != ""),data:{provider, id:.modelId}}' <<< "$line";;
+            get_available_thinking_levels)
+              jq -cn --arg id "$request" --argjson levels "$levels" \
+                '{type:"response",$id,success:true,data:{$levels}}';;
+          esac
+        done;;
       'mcp --caller-instance')
         agents='[{"agent":"pi"}]'
         while IFS= read -r line; do
@@ -154,6 +175,25 @@ test('returns failure if ISX declines to build', t => {
 const approval = config + '/herdr/private-policy/providers.json'
 const job = config + '/herdr/automations/automations.yaml'
 
+test('rejects a thinking level Pi does not offer for the exact coordinator model', t => {
+  const f = laptop(t)
+  const triage = '--triage coordinator w1'
+  const setup = f.setup('openai\npublic\nrestricted')
+  assert.equal(setup.status, 0, setup.stderr)
+  f.write(approval, '["openai"]')
+  const scenario = config + '/herdr/scenarios/keycloak-private-triage.yaml'
+  const original = f.read(scenario)
+  f.write(scenario, original + '\ncoordinator_model: {model: gpt-6-luna, effort: minimal}\n')
+  const rejected = f.setup('', triage)
+  assert.notEqual(rejected.status, 0)
+  assert.match(rejected.stderr, /does not advertise openai\/gpt-6-luna with minimal thinking/)
+  assert.ok(!existsSync(join(f.home, job)))
+  f.write(scenario, original + '\ncoordinator_model: {model: gpt-6-luna, effort: low}\n')
+  const accepted = f.setup('', triage)
+  assert.equal(accepted.status, 0, accepted.stderr)
+  assert.match(f.read(job), /gpt-6-luna/)
+})
+
 test('keeps private triage behind explicit approval and the scoped Pi capability check', t => {
   const f = laptop(t)
   let result = f.setup('both\npublic\nrestricted')
@@ -232,6 +272,65 @@ test('uses managed yq and refreshes triage while preserving job settings', t => 
   result = f.setup('', '--triage coordinator w1')
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(f.read(job), /disabled: true/)
+})
+
+test('upgrades the old triage service and keeps the daemon on standby', t => {
+  const f = laptop(t)
+  let result = f.setup('openai\npublic\nrestricted')
+  assert.equal(result.status, 0, result.stderr)
+  f.write(approval, '["openai"]')
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  const unit = '.config/systemd/user/keycloak-ai-triage.service'
+  const service = f.read(unit)
+  assert.match(service, / daemon --standby\nRestart=always\nRestartSec=10\n/)
+  assert.doesNotMatch(f.read('systemctl'), / restart /)
+  f.write(unit, service.replace(' --standby', '').replace('Restart=always\nRestartSec=10', 'Restart=on-failure'))
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.read(unit), service)
+  assert.match(f.read('systemctl'), /restart keycloak-ai-triage.service/)
+})
+
+test('rejects invalid scenario cron and repairs an invalid saved cron', t => {
+  const f = laptop(t)
+  let result = f.setup('openai\npublic\nrestricted')
+  assert.equal(result.status, 0, result.stderr)
+  f.write(approval, '["openai"]')
+  const scenario = config + '/herdr/scenarios/keycloak-private-triage.yaml'
+  const valid = f.read(scenario)
+  f.write(scenario, valid.replace(/^(schedule:).*$/m, '$1 broken'))
+  result = f.setup('', '--triage coordinator w1')
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /invalid cron/)
+  assert.ok(!existsSync(join(f.home, job)))
+  f.write(scenario, valid)
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  f.write(job, f.read(job).replace(/^(    cron:).*$/m, '$1 broken').replace('disabled: true', 'disabled: false'))
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read(job), /cron: "?0 9 \* \* 1-5"?/)
+  assert.match(f.read(job), /disabled: false/)
+})
+
+test('rejects a copied schedule until it is staggered', t => {
+  const f = laptop(t)
+  let result = f.setup('openai\npublic\nrestricted')
+  assert.equal(result.status, 0, result.stderr)
+  f.write(approval, '["openai"]')
+  const scenario = config + '/herdr/scenarios/keycloak-private-triage.yaml'
+  const copy = config + '/herdr/scenarios/other-report.yaml'
+  const extension = f.read(scenario).replace('name: keycloak-private-triage', 'name: other-report')
+  f.write(copy, extension)
+  result = f.setup('', '--triage coordinator w1')
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Stagger the overlapping schedules for keycloak-private-triage, other-report/)
+  assert.ok(!existsSync(join(f.home, job)))
+  f.write(copy, extension.replace('0 9 * * 1-5', '0 10 * * 1-5'))
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read(job), /name: other-report\n    cron: 0 10 \* \* 1-5/)
 })
 
 test('a bad download never reaches the install path', t => {

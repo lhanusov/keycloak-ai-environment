@@ -29,9 +29,9 @@ The private provider list starts empty. Edit `~/.config/keycloak-ai-environment/
 
 Approve the private worker in ISX MCP and run `isx branch coordinator --from tpl-coordinator --mcp-client`. Create a Herdr workspace there in `/home/agentuser/sandbox`. Run `./setup.sh --triage coordinator WORKSPACE_ID` to verify the scoped worker and configure the job.
 
-The job starts paused on a weekday 09:00 local schedule. Run it with `keycloak-herdr-automations run keycloak-private-triage` or enable scheduled runs with `keycloak-herdr-automations resume keycloak-private-triage`. Start `keycloak-herdr-automations daemon` in your login session on macOS.
+The job starts paused on a weekday 09:00 local schedule. Run it with `keycloak-herdr-automations run keycloak-private-triage` or enable scheduled runs with `keycloak-herdr-automations resume keycloak-private-triage`. Start `keycloak-herdr-automations daemon --standby` in your login session on macOS.
 
-For another private report, copy the installed scenario YAML to a new file in the `scenarios/` configuration folder, give it a unique name and an approved private Pi worker, then rerun `--triage`. Each job uses its configured Pi model and thinking level.
+For another private report, copy the installed scenario YAML to a new file in the `scenarios/` configuration folder. Give it a unique name and an approved private Pi worker. Set a separate schedule, such as `0 10 * * 1-5` for 10:00 on weekdays, and leave enough time for the previous job to finish. Then rerun `--triage`.
 
 ## Reconfigure and check
 
