@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-keycloak-opencode
+description: Keycloak development
+parent: tpl-java-opencode
+repos:
+  - url: https://github.com/keycloak/keycloak.git
+    path: ~/keycloak
+workdir: ~/keycloak
+skills:
+  repo: lhanusov/keycloak-ai-skills
+  ref: v0.5.4
+  commit: 428887fd72fd6f434949ac614af7912d3b2c17fe
+  path: skills
+  list: []

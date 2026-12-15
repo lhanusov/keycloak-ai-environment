@@ -1,0 +1,15 @@
+openai:
+  general:     {model: gpt-6.2-sol, effort: medium}
+  development: {model: gpt-6.2-sol, effort: high}
+  coordinator: {model: gpt-6-luna, effort: low}
+  report:      {model: gpt-6-luna, effort: low}
+anthropic:
+  general:     {model: claude-sonnet-5-5, effort: medium}
+  development: {model: claude-sonnet-5-5, effort: high}
+  coordinator: {model: claude-haiku-5-5, effort: low}
+  report:      {model: claude-haiku-5-5, effort: low}
+ibm-bob:
+  general:     {model: premium}
+  development: {model: premium}
+  coordinator: {model: premium}
+  report:      {model: premium}

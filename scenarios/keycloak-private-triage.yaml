@@ -1,0 +1,12 @@
+name: Keycloak private triage
+worker: tpl-worker-private
+mode: report
+model: report
+schedule: '0 9 * * 1-5'
+task: |
+  Run only bash /usr/local/bin/keycloak-private-triage on the private worker.
+  Report the core-protocols dashboard count, live triage count and number of
+  unassigned issues. List only their issue numbers and private links.
+  Flag any difference between counts. An empty list is a valid result.
+  On failure, report the failed step and mark counts unknown. Never inspect
+  issue content, assign issues, post comments or publish the report.

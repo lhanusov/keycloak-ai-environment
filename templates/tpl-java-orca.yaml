@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-java-orca
+description: Blank Orca workspace with GitHub, Java and Maven
+parent: tpl-java-opencode
+repos:
+  - host-source: ~/.local/share/keycloak-ai-environment/workspace
+    path: ~/workspace
+workdir: ~/workspace
