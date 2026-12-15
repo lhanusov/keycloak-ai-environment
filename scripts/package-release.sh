@@ -11,9 +11,9 @@ files=(setup.sh scripts/bundle-assets.tsv)
 while IFS= read -r path; do
     case "$path" in
         scripts/package-release.sh) continue ;;
-        scripts/*.sh|scripts/*.py|scripts/*.jq|config/*.js|templates/*.yaml|config/*.yaml|scenarios/*.yaml|prompts/*.txt) files+=("$path") ;;
+        scripts/*.sh|templates/*.yaml|config/*.yaml) files+=("$path") ;;
     esac
-done < <(git ls-tree -r --name-only "$tree" -- scripts templates config scenarios prompts)
+done < <(git ls-tree -r --name-only "$tree" -- scripts templates config)
 
 cat <<'INSTALLER'
 #!/usr/bin/env bash

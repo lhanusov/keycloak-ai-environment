@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-keycloak-private
-description: Keycloak development with an explicitly selected private GitHub account
-parent: tpl-keycloak
-tools: [pi-private]
-repos:
-  - url: https://github.com/keycloak/keycloak-private.git
-    path: ~/keycloak-private
-workdir: ~/keycloak-private

@@ -51,3 +51,19 @@ install_host_tools() {
         install_asset "$platform/herdr" "$bin/herdr"
     fi
 }
+
+install_automation_plugin() {
+    local plugins
+    plugins=$(herdr plugin list --plugin dnzzl.automations --json) ||
+        fail 'Cannot read the Herdr plugin registry.'
+    if jq -e '.result.plugins == []' <<< "$plugins" >/dev/null; then
+        herdr plugin install DnzzL/herdr-automations --ref v0.15.0 --yes
+    elif ! jq -e '
+        .result.plugins | length == 1 and any(.[];
+            .plugin_id == "dnzzl.automations" and .source.kind == "github" and
+            (.source.owner | ascii_downcase) == "dnzzl" and
+            (.source.repo | ascii_downcase) == "herdr-automations")
+    ' <<< "$plugins" >/dev/null; then
+        fail 'Cannot reuse the Herdr Automations entry. Expected the upstream DnzzL/herdr-automations plugin.'
+    fi
+}

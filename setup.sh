@@ -6,10 +6,9 @@ repo=$(cd "$(dirname "$0")" && pwd -P)
 app_dir="$HOME/.local/share/keycloak-ai-environment"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:$app_dir"
 if [[ -x $app_dir/yq ]]; then export PATH="$app_dir:$PATH"; fi
-usage='Usage: ./setup.sh [--configure | --check | --triage MACHINE WORKSPACE_ID]'
+usage='Usage: ./setup.sh [--configure | --check]'
 if [[ ${1:-} == --triage ]]; then
-    shift
-    exec bash "$repo/scripts/setup-herdr-triage.sh" "$@"
+    fail 'Private triage requires upstream support for remote scheduling and enforceable private-provider restrictions.'
 fi
 [[ $# -le 1 ]] || fail "$usage"
 case "${1:-}" in
@@ -52,10 +51,9 @@ fi
 
 config_dir="$HOME/.config/keycloak-ai-environment/herdr"
 settings="$config_dir/settings.yaml"
-scenarios_dir="$config_dir/scenarios"
 workers_dir="$config_dir/workers"
 models_file="$config_dir/models.yaml"
-mkdir -p "$scenarios_dir" "$workers_dir" "$isx_config/tools" "$isx_config/images"
+mkdir -p "$workers_dir" "$isx_config/tools" "$isx_config/images"
 
 # Refresh installer defaults only while the local copy is unchanged.
 install_default() {
@@ -70,23 +68,23 @@ install_default() {
 }
 
 configure=false
-choice=openai public= private= bob_instance= bob_team=
-saved_choice= saved_private= saved_engine= approved_before="[]" keycloak_suffix=
+choice=openai public= keycloak_suffix= native_suffix=
 if [[ -e $settings ]]; then
     choice=$(yq -er '.provider' "$settings")
     public=$(yq -r '.github // ""' "$settings")
-    private=$(yq -r '.private_github // ""' "$settings")
     keycloak_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
-    bob_instance=$(yq -r '.bob_instance // ""' "$settings")
-    bob_team=$(yq -r '.bob_team // ""' "$settings")
-    saved_engine=$(yq -r '.engine // ""' "$settings")
-    approved_before=$(yq -o=json -I=0 '.private_providers // []' "$settings")
-    saved_choice=$choice
-    saved_private=$private
+    native_suffix=$(yq -r '.native_suffix // ""' "$settings")
 fi
 if [[ ! -e $settings || ${1:-} == --configure ]]; then
     configure=true
-    read -r -p "Pi providers (openai, anthropic, both, ibm-bob, openai+bob, anthropic+bob, all) [$choice] " answer
+    case "$choice" in
+        openai|anthropic|both) ;;
+        vertex) choice=anthropic ;;
+        openai+vertex) choice=both ;;
+        *) choice=openai ;;
+    esac
+    read -r -p "Pi providers (openai, anthropic, both) [$choice] " answer ||
+        fail 'A Pi provider selection is required.'
     choice=${answer:-$choice}
 else
     echo 'Using saved settings. Rerun with --configure to change providers or GitHub accounts.'
@@ -107,8 +105,8 @@ available=$(list_accounts)
 for provider in $(jq -r '.[]' <<< "$selected"); do
     namespace=$provider
     case "$provider" in
+        # isx routes Anthropic requests through Vertex when the Claude account uses Vertex AI.
         anthropic) namespace=claude ;;
-        ibm-bob) namespace=bob ;;
     esac
     if ! has_account "$namespace" && $configure; then
         isx account add "$namespace"
@@ -119,21 +117,7 @@ for provider in $(jq -r '.[]' <<< "$selected"); do
         ((.description // "") | test("ChatGPT"; "i")))' <<< "$available" >/dev/null; then
         fail 'Native Pi needs an OpenAI API key. Select an API-key account as the ISX default.'
     fi
-    if [[ $provider == anthropic ]] && jq -e 'any(.[]; .namespace == "claude" and .default and
-        ((.description // "") | test("Vertex"; "i")))' <<< "$available" >/dev/null; then
-        fail 'Select an Anthropic API key or Claude OAuth account as the ISX default.'
-    fi
 done
-if jq -e 'index("ibm-bob") != null' <<< "$selected" >/dev/null; then
-    if $configure; then
-        read -r -p "IBM Bob instance ID${bob_instance:+ [$bob_instance]}: " answer
-        bob_instance=${answer:-$bob_instance}
-        read -r -p "IBM Bob team ID${bob_team:+ [$bob_team]}: " answer
-        bob_team=${answer:-$bob_team}
-    fi
-    [[ $bob_instance =~ ^[A-Za-z0-9_.:-]+$ && $bob_team =~ ^[A-Za-z0-9_.:-]+$ ]] ||
-        fail 'IBM Bob needs valid instance and team IDs. Run setup with --configure.'
-fi
 if $configure; then
     names=$(github_names)
     if [[ -z $names ]]; then
@@ -153,62 +137,39 @@ if $configure; then
         if [[ -n $public && $public != inherit ]] && has_account github "$public"; then break; fi
         echo 'Enter an ISX account name from the list above.' >&2
     done
-    read -r -p "Separate private ISX account (+ to add, - to clear, Enter to ${private:+keep }${private:-skip}): " answer
-    if [[ $answer == + ]]; then
-        echo 'In ISX, give the private account a different name from the public account.'
-        isx account add github
-        available=$(list_accounts)
-        github_names
-        read -r -p 'Private ISX account name: ' answer
-    fi
-    case "$answer" in
-        -) private= ;;
-        '') ;; # Keep the saved choice.
-        *) private=$answer ;;
-    esac
 else
     [[ -n $public && $public != inherit ]] && has_account github "$public" ||
         fail 'Select a usable public-only GitHub account with --configure.'
 fi
-if [[ -n $private ]]; then
-    [[ $private != "$public" && $private != inherit ]] && has_account github "$private" ||
-        fail 'Choose a separate private account with --configure.'
+
+# Retire managed jobs from earlier installer versions without touching user jobs.
+legacy_jobs="$config_dir/automations/automations.yaml"
+[[ ! -L $legacy_jobs ]] || fail 'Expected a regular legacy automation configuration.'
+if [[ -f $legacy_jobs ]]; then
+    managed_jobs="$config_dir/automations/managed-jobs"
+    if [[ -f $managed_jobs ]]; then
+        names=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$managed_jobs")
+    else
+        names='["keycloak-private-triage"]'
+    fi
+    jobs="$names" yq '
+        (.automations[] | select(.name as $name | env(jobs) | any_c(. == $name)).disabled) = true
+    ' "$legacy_jobs" >"$stage/paused-jobs.yaml"
+    if ! cmp -s "$legacy_jobs" "$stage/paused-jobs.yaml"; then
+        cp "$stage/paused-jobs.yaml" "$legacy_jobs"
+        echo 'Paused jobs managed by the previous installer.'
+    fi
 fi
 
 install_default "$repo/config/models.yaml" "$models_file"
 for file in "$repo"/templates/workers/*.yaml; do
-    [[ ${file##*/} != tpl-worker-keycloak-private.yaml || -n $private ]] || continue
     install_default "$file" "$workers_dir/${file##*/}"
 done
-policy_dir="$config_dir/private-policy"
-[[ ! -L $policy_dir ]] || fail 'Expected a regular private policy directory.'
-if [[ ! -d $policy_dir ]]; then mkdir -m 0755 "$policy_dir"; fi
-policy_file="$policy_dir/providers.json"
-[[ ! -L $policy_file ]] || fail 'Expected a regular private provider list.'
-if [[ ! -e $policy_file ]]; then
-    printf '[]\n' > "$policy_file"
-    chmod 0644 "$policy_file"
-fi
-if [[ -n $private ]]; then
-    approved=$(private_providers "$policy_file" "$selected")
-else
-    approved='[]'
-fi
 mkdir "$stage/templates"
-render_herdr_templates "$repo" "$stage/templates" "$public" "$private" "$workers_dir"
-configure_pi_templates "$stage/templates" "$models_file" "$selected" "$approved" "$policy_dir"
-render_pi_routing "$repo" "$models_file" "$selected" "$stage/pi-routing.yaml"
-custom_tools=(pi-routing pi-private pi-coordinator keycloak-node24 pnpm sandbox-idea)
-if jq -e 'index("ibm-bob") != null' <<< "$selected" >/dev/null; then
-    render_pi_bob "$repo" "$bob_instance" "$bob_team" "$stage/pi-ibm-bob.yaml"
-    yq -i '.tools += ["pi-ibm-bob"]' "$stage/templates/tpl-pi-minimal.yaml"
-    custom_tools+=(pi-ibm-bob)
-fi
+render_herdr_templates "$repo" "$stage/templates" "$public" "$workers_dir"
+configure_pi_templates "$stage/templates" "$models_file" "$selected"
+custom_tools=(pi-environment keycloak-node24 pnpm sandbox-idea)
 templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak)
-if [[ -n $private ]]; then
-    templates+=(tpl-keycloak-private)
-    custom_tools+=(keycloak-private-triage)
-fi
 for file in "$stage/templates"/tpl-worker-*.yaml; do
     [[ -e $file ]] || continue
     name=${file##*/}
@@ -216,36 +177,59 @@ for file in "$stage/templates"/tpl-worker-*.yaml; do
 done
 templates+=(tpl-coordinator)
 
-# Give the Keycloak branch distinct names when a laptop owns the original names.
+# Keep existing private profiles attached to the toolchain that enforces their policy.
+[[ -z $native_suffix || $native_suffix == -native ]] || fail 'Invalid saved native template suffix.'
 [[ -z $keycloak_suffix || $keycloak_suffix == -herdr ]] || fail 'Invalid saved Keycloak template suffix.'
-if [[ -z $keycloak_suffix ]]; then
-    for name in "${templates[@]}"; do
-        case "$name" in tpl-keycloak*|tpl-worker-*) ;; *) continue ;; esac
-        target="$isx_config/images/$name.yaml"
-        if [[ -L $target ]] || { [[ -e $target ]] &&
-                ! cmp -s "$stage/templates/$name.yaml" "$target" &&
-                ! cmp -s "$state_dir/templates/$name.yaml" "$target"; }; then
-            keycloak_suffix=-herdr
-            echo "Keeping $target and using -herdr names for the new Keycloak templates."
-            break
-        fi
-    done
+legacy_minimal="$state_dir/templates/tpl-pi-minimal.yaml"
+if [[ -z $native_suffix && -f $legacy_minimal ]] &&
+        yq -e '.tools | any_c(. == "pi-routing")' "$legacy_minimal" >/dev/null &&
+        { compgen -G "$state_dir/templates/tpl-keycloak-private*.yaml" >/dev/null ||
+          compgen -G "$isx_config/images/tpl-keycloak-private*.yaml" >/dev/null; }; then
+    native_suffix=-native
+    echo 'Using -native names to preserve the earlier private template chain.'
 fi
-if [[ -n $keycloak_suffix ]]; then
+if [[ -n $native_suffix ]]; then
     for i in "${!templates[@]}"; do
         name=${templates[$i]}
-        case "$name" in
-            tpl-keycloak*|tpl-worker-*)
-                yq -i '
-                    .name += "-herdr" |
-                    with(select(.parent == "tpl-keycloak" or .parent == "tpl-keycloak-private"); .parent += "-herdr")
-                ' "$stage/templates/$name.yaml"
-                mv "$stage/templates/$name.yaml" "$stage/templates/$name-herdr.yaml"
-                templates[$i]=$name-herdr
-                ;;
-        esac
+        yq -i '
+            .name += "-native" |
+            with(select(.parent != "tpl-minimal"); .parent += "-native") |
+            with(select(has("coordinator")); .coordinator.control-over[] += "-native")
+        ' "$stage/templates/$name.yaml"
+        mv "$stage/templates/$name.yaml" "$stage/templates/$name-native.yaml"
+        templates[$i]=$name-native
     done
-    yq -i '.coordinator.control-over[] += "-herdr"' "$stage/templates/tpl-coordinator.yaml"
+else
+    # Give the Keycloak branch distinct names when a laptop owns the original names.
+    if [[ -z $keycloak_suffix ]]; then
+        for name in "${templates[@]}"; do
+            case "$name" in tpl-keycloak*|tpl-worker-*) ;; *) continue ;; esac
+            target="$isx_config/images/$name.yaml"
+            if [[ -L $target ]] || { [[ -e $target ]] &&
+                    ! cmp -s "$stage/templates/$name.yaml" "$target" &&
+                    ! cmp -s "$state_dir/templates/$name.yaml" "$target"; }; then
+                keycloak_suffix=-herdr
+                echo "Keeping $target and using -herdr names for the new Keycloak templates."
+                break
+            fi
+        done
+    fi
+    if [[ -n $keycloak_suffix ]]; then
+        for i in "${!templates[@]}"; do
+            name=${templates[$i]}
+            case "$name" in
+                tpl-keycloak*|tpl-worker-*)
+                    yq -i '
+                        .name += "-herdr" |
+                        with(select(.parent == "tpl-keycloak" or .parent == "tpl-keycloak-private"); .parent += "-herdr")
+                    ' "$stage/templates/$name.yaml"
+                    mv "$stage/templates/$name.yaml" "$stage/templates/$name-herdr.yaml"
+                    templates[$i]=$name-herdr
+                    ;;
+            esac
+        done
+        yq -i '.coordinator.control-over[] += "-herdr"' "$stage/templates/tpl-coordinator.yaml"
+    fi
 fi
 
 # Inspect every target before changing any tools or templates.
@@ -257,10 +241,7 @@ check_owned() {
     fi
 }
 for name in "${custom_tools[@]}"; do
-    case "$name" in
-        pi-routing|pi-ibm-bob) ;;
-        *) cp "$repo/config/$name.yaml" "$stage/$name.yaml" ;;
-    esac
+    cp "$repo/config/$name.yaml" "$stage/$name.yaml"
     check_owned "$stage/$name.yaml" "$isx_config/tools/$name.yaml" "$state_dir/defaults/$name.yaml"
     isx tools validate "$stage/$name.yaml"
 done
@@ -308,35 +289,13 @@ for name in "${templates[@]}"; do
     grep -Fxq "$name" <<< "$current" || fail "$name is missing or out of date."
 done
 
-if [[ -f $config_dir/automations/automations.yaml ]] &&
-        [[ $saved_private != "$private" || $saved_choice != "$choice" ||
-           $saved_engine != pi || $approved_before != "$approved" ]]; then
-    scheduler="$HOME/.local/bin/keycloak-herdr-automations"
-    [[ -x $scheduler ]] || fail 'Pause the existing private triage job before changing its provider or account.'
-    managed_jobs="$config_dir/automations/managed-jobs"
-    if [[ -f $managed_jobs ]]; then
-        while IFS= read -r job; do
-            [[ $job =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail 'Invalid saved automation name.'
-            "$scheduler" pause "$job"
-        done < "$managed_jobs"
-    else
-        "$scheduler" pause keycloak-private-triage
-    fi
-    echo 'Private triage is paused after a configuration change.'
-fi
-jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
-    --argjson approved "$approved" --arg suffix "$keycloak_suffix" \
-    --arg bob_instance "$bob_instance" --arg bob_team "$bob_team" \
-    '{engine:"pi",provider:$provider,github:$github,private_github:$private,
-      private_providers:$approved,keycloak_suffix:$suffix,bob_instance:$bob_instance,bob_team:$bob_team}' |
-    yq -p=json -o=yaml > "$stage/settings.yaml"
+if [[ -f $settings ]]; then cp "$settings" "$stage/settings.yaml"
+else printf '{}\n' >"$stage/settings.yaml"; fi
+choice="$choice" public="$public" keycloak_suffix="$keycloak_suffix" native_suffix="$native_suffix" yq -i '
+    .engine = "pi-native" | .provider = strenv(choice) | .github = strenv(public) |
+    .keycloak_suffix = strenv(keycloak_suffix) | .native_suffix = strenv(native_suffix)
+' "$stage/settings.yaml"
 cp "$stage/settings.yaml" "$settings"
-if [[ -n $private ]]; then
-    install_default "$repo/scenarios/keycloak-private-triage.yaml" "$scenarios_dir/keycloak-private-triage.yaml"
-    if ! have herdr-automations; then install_asset "$platform/herdr-automations" "$HOME/.local/bin/herdr-automations"; fi
-fi
-echo 'Interactive templates built. Start one with isx branch personal --from tpl-pi-minimal.'
-if [[ -n $private ]]; then
-    echo "Private triage requires explicit provider approval in $policy_file."
-    echo 'Start the MCP-enabled coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
-fi
+install_automation_plugin
+echo "Start Pi with isx branch personal --from tpl-pi-minimal$native_suffix."
+echo 'This setup provisions public sandboxes. Private templates and triage require upstream provider enforcement.'

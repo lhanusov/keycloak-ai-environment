@@ -2,6 +2,5 @@
 name: tpl-coordinator
 description: Coordinate work in approved ISX templates
 parent: tpl-pi-minimal
-tools: [pi-coordinator, pi-private]
 coordinator:
   control-over: [tpl-worker-keycloak]

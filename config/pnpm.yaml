@@ -3,5 +3,5 @@ name: pnpm
 description: Package manager for Keycloak JavaScript development
 requires: [keycloak-node24]
 run:
-  - npm install -g --prefix /usr/local pnpm@11.1.1
+  - NODE_EXTRA_CA_CERTS=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem npm install -g --prefix /usr/local pnpm@11.1.1
   - test "$(pnpm --version)" = 11.1.1

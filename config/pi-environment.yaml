@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: pi-environment
+description: Prepare the sandbox directory, enable Herdr's built-in Pi integration and install Pi Auto Model routing
+requires: [herdr, pi]
+run_as_user:
+  - mkdir -p "$HOME/sandbox"
+  - herdr integration install pi
+  - NODE_EXTRA_CA_CERTS=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem pi install npm:pi-auto-model@0.10.0
+verify: pi list | grep -F npm:pi-auto-model@0.10.0

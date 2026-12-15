@@ -2,6 +2,6 @@
 name: tpl-pi-minimal
 description: Pi in an empty sandbox
 parent: tpl-minimal
-tools: [herdr, pi, pi-routing]
+tools: [herdr, pi, pi-environment]
 workdir: ~/sandbox
 default-action: pi

@@ -2,20 +2,7 @@ openai:
   general:     {model: gpt-6.2-sol, effort: medium}
   development: {model: gpt-6.2-sol, effort: medium}
   coordinator: {model: gpt-6-luna, effort: low}
-  report:      {model: gpt-6-luna, effort: low}
-  complex:     {model: gpt-6.2-sol, effort: high}
-  architecture: {model: gpt-6.3-astra, effort: high}
 anthropic:
   general:     {model: claude-sonnet-5-5, effort: medium}
   development: {model: claude-sonnet-5-5, effort: high}
   coordinator: {model: claude-haiku-5-5, effort: low}
-  report:      {model: claude-haiku-5-5, effort: low}
-  complex:     {model: claude-sonnet-5-5, effort: high}
-  architecture: {model: claude-sonnet-5-5, effort: high}
-ibm-bob:
-  general:     {model: premium}
-  development: {model: premium}
-  coordinator: {model: premium}
-  report:      {model: premium}
-  complex:     {model: premium}
-  architecture: {model: premium}
