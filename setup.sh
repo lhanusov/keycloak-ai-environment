@@ -3,7 +3,9 @@ set -euo pipefail
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 repo=$(cd "$(dirname "$0")" && pwd -P)
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:$HOME/.local/share/keycloak-ai-environment"
+app_dir="$HOME/.local/share/keycloak-ai-environment"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:$app_dir"
+if [[ -x $app_dir/yq ]]; then export PATH="$app_dir:$PATH"; fi
 usage='Usage: ./setup.sh [--configure | --check | --triage MACHINE WORKSPACE_ID]'
 if [[ ${1:-} == --triage ]]; then
     shift
@@ -30,7 +32,6 @@ case "$(uname -s)/$(uname -m)" in
     *) fail 'Supported hosts are Linux x86_64/aarch64 and Apple Silicon macOS 15+.' ;;
 esac
 
-app_dir="$HOME/.local/share/keycloak-ai-environment"
 state_dir="$HOME/.local/state/keycloak-ai-environment/herdr"
 umask 077
 isx_config="$HOME/.config/incus-spawn"
@@ -184,7 +185,7 @@ if [[ $choice == ibm-bob || $choice == all ]]; then
     yq -i '.tools += ["opencode2-ibm-bob"]' "$stage/templates/tpl-opencode2-minimal.yaml"
     custom_tools+=(opencode2-ibm-bob)
 fi
-set_herdr_model "$stage/templates/tpl-opencode2-minimal.yaml" general "$choice" "$models_file"
+set_herdr_model "$stage/templates/tpl-opencode2-minimal.yaml" general "$choice" "$models_file" set-if-unset
 set_herdr_model "$stage/templates/tpl-opencode2-dev.yaml" development "$choice" "$models_file"
 set_herdr_model "$stage/templates/tpl-coordinator.yaml" coordinator "$choice" "$models_file"
 

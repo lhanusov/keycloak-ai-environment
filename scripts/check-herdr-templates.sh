@@ -32,7 +32,7 @@ for private in '' private; do
     render_bifrost_tool https://bifrost.isx.internal/v1 both "$repo/config/models.yaml" bifrost.yaml
     register_fixture_tool opencode2-bifrost bifrost.yaml
     yq -i '.tools += ["opencode2-bifrost","opencode2-ibm-bob"]' .incus-spawn/images/tpl-opencode2-minimal.yaml
-    set_herdr_model .incus-spawn/images/tpl-opencode2-minimal.yaml general both "$repo/config/models.yaml"
+    set_herdr_model .incus-spawn/images/tpl-opencode2-minimal.yaml general both "$repo/config/models.yaml" set-if-unset
     set_herdr_model .incus-spawn/images/tpl-opencode2-dev.yaml development both "$repo/config/models.yaml"
     set_herdr_model .incus-spawn/images/tpl-coordinator.yaml coordinator both "$repo/config/models.yaml"
     yq -r '.files[0].content' bifrost.yaml |

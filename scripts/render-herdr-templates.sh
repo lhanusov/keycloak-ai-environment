@@ -92,7 +92,7 @@ render_bifrost_tool() {
 }
 
 set_herdr_model() {
-    local file=$1 role=$2 provider=$3 models_file=$4 model
+    local file=$1 role=$2 provider=$3 models_file=$4 strategy=${5:-set} model
     case "$provider" in both|all) provider=openai ;; esac
     model=$(yq -o=json "$models_file" | jq -er --arg provider "$provider" --arg role "$role" '
         .[$provider][$role] |
@@ -100,5 +100,6 @@ set_herdr_model() {
         then error("Missing or invalid model for " + $role) else . end |
         (if $provider == "ibm-bob" then "" else "bifrost/" end) +
         $provider + "/" + .model + (if .effort then "#" + .effort else "" end)') || return
-    model="$model" yq -i '.env += [{"name": "ISX_OPENCODE_MODEL", "value": strenv(model)}]' "$file"
+    model="$model" strategy="$strategy" yq -i '.env += [{"name": "ISX_OPENCODE_MODEL",
+        "value": strenv(model), "strategy": strenv(strategy)}]' "$file"
 }

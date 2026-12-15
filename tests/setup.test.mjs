@@ -45,6 +45,8 @@ function laptop(t) {
       'account list') jq -n '[{namespace:"github",account:"public",default:true},
           {namespace:"github",account:"restricted"},{namespace:"bob",account:"default",default:true}]';;
       'tools validate') test -s "$3";;
+      'tools show') :;;
+      'templates validate') echo '{"valid":true}';;
       'validate '*) echo '{"valid":true}';;
       'list --format=json')
         echo '[{"name":"coordinator","parent":"tpl-coordinator","status":"running","mcp_client":true}]';;
@@ -89,8 +91,10 @@ test('installs public profiles and adds private access only when selected', t =>
   let result = f.setup(normal)
   assert.equal(result.status, 0, result.stderr)
   assert.match(f.read(f.dir + '/images/tpl-opencode2-minimal.yaml'), /opencode2-bifrost/)
+  assert.match(f.read(f.dir + '/images/tpl-opencode2-minimal.yaml'), /strategy: set-if-unset/)
   assert.match(f.read(f.dir + '/tools/opencode2-bifrost.yaml'), /X-Isx-Instance-Secret/)
   assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /bifrost\/openai\/gpt-6-luna/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /strategy: set$/m)
   assert.doesNotMatch(f.read(f.dir + '/images/tpl-coordinator.yaml'), /keycloak-private/)
   const before = f.read('calls').match(/^build /gm).length
   result = f.setup()
@@ -163,6 +167,42 @@ test('configures IBM Bob without a Bifrost route', t => {
   assert.match(minimal, /ibm-bob\/premium/)
   assert.doesNotMatch(minimal, /bifrost/)
   assert.ok(!existsSync(join(f.home, 'podman')))
+})
+
+test('uses managed yq and refreshes the triage provider without changing job settings', t => {
+  const f = laptop(t)
+  const managed = '.local/share/keycloak-ai-environment'
+  const yq = f.run('command -v yq').stdout.trim()
+  mkdirSync(join(f.home, managed), { recursive: true })
+  f.write(managed + '/yq', `#!/bin/bash\nexec ${JSON.stringify(yq)} "$@"\n`)
+  f.stub('yq', 'echo incompatible yq >&2; exit 1')
+  let result = f.setup('openai\nhttps://bifrost.isx.internal/v1\npublic\nrestricted')
+  assert.equal(result.status, 0, result.stderr)
+  result = f.setup('', '--check')
+  assert.equal(result.status, 0, result.stderr)
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  const job = config + '/herdr/automations/automations.yaml'
+  const previous = f.read(job)
+  assert.match(previous, /model: bifrost\/openai\/gpt-6-luna/)
+  f.write(job, previous.replace('0 9 * * 1-5', '15 10 * * 1-5') +
+    '  - name: my-job\n    cron: 0 12 * * 1-5\n    disabled: false\n')
+  result = f.setup('ibm-bob\n\n', '--configure')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('automations-calls'), /pause keycloak-private-triage/)
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  const refreshed = f.read(job)
+  assert.match(refreshed, /    model: ibm-bob\/premium/)
+  assert.match(refreshed, /"model":"ibm-bob\/premium"/)
+  assert.doesNotMatch(refreshed, /bifrost\/openai/)
+  assert.match(refreshed, /cron: 15 10 \* \* 1-5/)
+  assert.match(refreshed, /disabled: true/)
+  assert.match(refreshed, /name: my-job\n    cron: 0 12 \* \* 1-5\n    disabled: false/)
+  f.write(job, refreshed.replace('disabled: true', 'disabled: false'))
+  result = f.setup('', '--triage coordinator w1')
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(f.read(job), /disabled: true/)
 })
 
 test('a bad download never reaches the install path', t => {

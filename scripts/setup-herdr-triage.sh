@@ -10,7 +10,6 @@ config="$HOME/.config/keycloak-ai-environment/herdr"
 app="$HOME/.local/share/keycloak-ai-environment/herdr"
 state="$HOME/.local/state/keycloak-ai-environment/herdr"
 bin="$HOME/.local/bin"
-export PATH="$bin:/opt/homebrew/bin:/usr/local/bin:$PATH:${app%/herdr}"
 settings="$config/settings.yaml"
 [[ -f $settings && -n $(yq -r '.private_github // ""' "$settings") ]] ||
     fail 'Configure the private ISX account first.'
@@ -109,15 +108,22 @@ fi
 exec herdr-automations "$@"
 RUNNER
 expected="$job_dir/automations.yaml"
+KEYCLOAK_WORKER_SUFFIX="$worker_suffix" bash "$repo/scripts/render-herdr-automation.sh" "$config/scenarios/keycloak-private-triage.yaml" \
+    "$workspace" /home/agentuser/sandbox "$provider" "$config/models.yaml" >"$stage/rendered.yaml"
 # The add-on can modify pause and schedule settings after setup.
 if [[ -e $expected ]]; then
+    job=$(yq -er '.automations[0].name' "$stage/rendered.yaml")
     old_machine=$(cat "$job_dir/machine" 2>/dev/null || true)
-    old_workspace=$(yq -r '.automations[0].workspace_id' "$expected")
+    old_workspace=$(job="$job" yq -r '.automations[] | select(.name == strenv(job)) | .workspace_id' "$expected")
     [[ $old_machine == "$machine" && $old_workspace == "$workspace" ]] ||
         fail 'A different coordinator already owns this automation configuration.'
+    job="$job" rendered="$stage/rendered.yaml" yq '
+        load(strenv(rendered)).automations[0] as $fresh |
+        (.automations[] | select(.name == strenv(job))) |=
+            (.model = $fresh.model | .prompt = $fresh.prompt)
+    ' "$expected" >"$stage/automations.yaml"
 else
-    KEYCLOAK_WORKER_SUFFIX="$worker_suffix" bash "$repo/scripts/render-herdr-automation.sh" "$config/scenarios/keycloak-private-triage.yaml" \
-        "$workspace" /home/agentuser/sandbox "$provider" "$config/models.yaml" >"$stage/automations.yaml"
+    mv "$stage/rendered.yaml" "$stage/automations.yaml"
     printf '%s\n' "$machine" >"$stage/machine"
 fi
 for entry in coordinator-herdr keycloak-herdr-automations; do
@@ -128,8 +134,10 @@ for entry in coordinator-herdr keycloak-herdr-automations; do
 done
 install -m 0755 "$stage/coordinator-herdr" "$app/coordinator-herdr"
 install -m 0755 "$stage/keycloak-herdr-automations" "$bin/keycloak-herdr-automations"
-if [[ -e $stage/automations.yaml ]]; then
+if [[ -e $stage/machine ]]; then
     install -m 0600 "$stage/machine" "$job_dir/machine"
+fi
+if ! cmp -s "$stage/automations.yaml" "$expected"; then
     install -m 0600 "$stage/automations.yaml" "$expected"
 fi
 "$bin/keycloak-herdr-automations" list --json >/dev/null
