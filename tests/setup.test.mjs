@@ -36,10 +36,12 @@ function laptop(t) {
     echo "$*" >> "$HOME/calls"
     case "$1 \${2:-}" in
       'init ') mkdir -p "$dir/images"; touch "$dir/.init-complete";;
-      'account list') jq -n '[{namespace:"openai",default:true,problem:env.INCOMPLETE},
+      'account list') if [[ -f "$dir/added" ]]; then export ADDED=1; fi
+        jq -n '[{namespace:"openai",default:true,problem:env.INCOMPLETE},
         {namespace:"claude",default:true},{namespace:"bob",default:true},
-        {namespace:"github",account:"public",default:true},{namespace:"github",account:"restricted"}]';;
-      'account add') test "$3" = openai;;
+        {namespace:"github",account:(env.ONLY_GITHUB // "public"),default:true},
+        (if env.ONLY_GITHUB and env.ADDED == null then empty else {namespace:"github",account:"restricted"} end)]';;
+      'account add') if [[ $3 == github ]]; then touch "$dir/added"; else test "$3" = openai; fi;;
       'tools validate') test -s "$3";;
       'templates validate') jq -n '{valid:true,findings:if env.CHATGPT then [{field:"tools",message:"API key required"}] else [] end}';;
       'templates new') cp "$5" "$dir/images/$3.yaml";;
@@ -76,8 +78,8 @@ function laptop(t) {
          esac;;
     esac`)
   for (const file of ['jobs', 'built']) write(file, '')
-  function setup(input = '', extra = {}, error) {
-    const result = run('exec bash setup.sh', input + '\n', extra)
+  function setup(input = '', { configure, ...extra } = {}, error) {
+    const result = run('exec bash setup.sh' + (configure ? ' --configure' : ''), input + '\n', extra)
     if (error) {
       assert.notEqual(result.status, 0)
       assert.match(result.stderr, error)
@@ -86,6 +88,26 @@ function laptop(t) {
   }
   return { read, write, setup, exists: path => existsSync(join(home, path)) }
 }
+
+test('retry a mistyped ISX name and enable private access later without replacing another template', t => {
+  const f = laptop(t)
+  const options = { ONLY_GITHUB: 'default' }
+  const first = f.setup('both\nunknown-login\n\n\ny\n', options)
+  assert.match(first, /workspace → OpenCode, GitHub and Java, Keycloak coordinator/)
+  assert.match(first, /Run on.*Agent.*OpenCode/)
+  assert.match(f.read(images + '/tpl-opencode.yaml'), /github: default/)
+  assert.ok(!f.exists(images + '/tpl-keycloak-private-opencode.yaml'))
+  const existing = images + '/tpl-keycloak-private.yaml'
+  f.write(existing, 'name: tpl-keycloak-private\nparent: tpl-keycloak\n')
+  f.setup('\n\n+\nrestricted\n', { ...options, configure: true })
+  assert.match(f.setup('', options), /keycloak-private → Keycloak private/)
+  assert.match(f.read(images + '/tpl-opencode.yaml'), /providers: anthropic[^]*github: default/)
+  assert.match(f.read(images + '/tpl-keycloak-private-opencode.yaml'), /github: restricted/)
+  assert.match(f.read(existing), /parent: tpl-keycloak\n/)
+  assert.match(f.read(images + '/tpl-worker-private.yaml'), /parent: tpl-keycloak-private-opencode/)
+  assert.match(f.read('projects'), /keycloak-private\.git/)
+  assert.equal(JSON.parse(f.read('jobs')).name, 'Keycloak private triage')
+})
 
 test('only usable accounts and current images reach Orca', t => {
   const f = laptop(t)
@@ -114,7 +136,7 @@ test('only usable accounts and current images reach Orca', t => {
 
 test('private triage requires approval and a paired worktree and is registered once', t => {
   const f = laptop(t)
-  f.setup('ibm-bob\npublic\nrestricted\n', { DENY: '1' }, /isx mcp setup/)
+  f.setup('ibm-bob\n\npublic\nrestricted\n', { DENY: '1' }, /isx mcp setup/)
   f.setup('y\n', { TRUNCATED: '1' }, /linked worktree/)
   assert.equal(f.read('jobs'), '')
   assert.match(f.setup(), /automations run job --environment pair/)
@@ -124,15 +146,16 @@ test('private triage requires approval and a paired worktree and is registered o
   assert.match(job.prompt, /tpl-worker-private.*ibm-bob\/premium/)
   assert.match(job.prompt, /Report only[^]*bash \/usr\/local\/bin\/keycloak-private-triage/)
   assert.match(f.read(images + '/tpl-worker-private.yaml'), /keycloak-private-triage/)
-  assert.match(f.read(images + '/tpl-keycloak-private.yaml'), /github: restricted/)
+  assert.match(f.read(images + '/tpl-keycloak-private-opencode.yaml'), /github: restricted/)
   assert.match(f.read(images + '/tpl-opencode.yaml'), /opencode-ibm-bob/)
   assert.equal(f.read('calls').match(/^build /gm).length, 1)
   f.write('jobs', JSON.stringify({ ...job, prompt: 'edited' }))
   f.setup('', {}, /configuration differs/)
   f.write('jobs', JSON.stringify({ ...job, enabled: true }))
-  f.write(config + '/settings.yaml', 'provider: anthropic\ngithub: public\n')
-  f.setup()
+  const publicOnly = { ONLY_GITHUB: 'public' }
+  f.setup('anthropic\n\n-\n', { ...publicOnly, configure: true })
   assert.match(f.read('paused'), /edit job --disabled/)
+  assert.doesNotMatch(f.setup('', publicOnly), /keycloak-private →/)
 })
 
 test('custom workers default to review and draft publication needs a repository', t => {

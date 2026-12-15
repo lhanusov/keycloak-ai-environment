@@ -7,17 +7,19 @@ Run OpenCode in ISX sandboxes from Orca Desktop or the CLI. Open the same remote
 On Linux x64/ARM64 or Apple Silicon macOS 15+, use Bash, Git and curl as your desktop user. Download `keycloak-ai-environment-install.sh` from [Releases](https://github.com/lhanusov/keycloak-ai-environment/releases) when available and run `bash keycloak-ai-environment-install.sh`. To try the PR, run `./setup.sh` from this branch.
 
 1. In ISX, choose OpenCode or, for Bob alone, Bob Shell. In setup select `openai` (API key), `anthropic`, `both`, `ibm-bob` or `all`. Bob uses the [OpenCode extension](https://github.com/gcoadour/opencode-ibm-bob) and ISX's Bob account.
-2. Name an ISX GitHub account restricted to public repositories. For private triage, add a **different** account with `isx account add github` and enter its name when prompted. Grant read access to contents and issues in `keycloak/keycloak-private`. Leave it blank for public work only.
+2. Choose an **ISX account name** restricted to public repositories. Leave private access blank to skip it. For private triage, enter a separate account name or type `+` to add one with read access to contents and issues in `keycloak/keycloak-private`.
 3. In Orca, enable **General → Orca CLI** and **Experimental → Cloud VM**. For automation, approve the workers in ISX MCP and create a **Keycloak coordinator** worktree under `workspace` when setup asks.
 
 ## Choose a workspace
+
+Orca lists two projects by default. Create a worktree and choose an ISX sandbox under **Run on**. Under **Agent**, choose **OpenCode**. If it’s missing, choose **Blank Terminal** and run `opencode` inside the sandbox.
 
 | Orca project | Run on | ISX template | Includes |
 | --- | --- | --- | --- |
 | `workspace` | OpenCode | `tpl-opencode-orca` | Blank Git workspace |
 | `workspace` | GitHub and Java | `tpl-java-orca` | GitHub CLI, JDK 25 and Maven 3 |
 | `keycloak` | Keycloak development | `tpl-keycloak-opencode` | Java tools, Keycloak and [AI Skills](https://github.com/lhanusov/keycloak-ai-skills) |
-| `keycloak-private` | Keycloak private | `tpl-keycloak-private` | Keycloak development plus `keycloak-private` |
+| `keycloak-private` | Keycloak private | `tpl-keycloak-private-opencode` | Keycloak development plus `keycloak-private` |
 | `workspace` | Keycloak coordinator | `tpl-keycloak-orca` | ISX MCP delegation to approved workers |
 
 For a CLI session without a repository use `isx branch personal --from tpl-opencode`. Use `tpl-java-opencode` for Java. Reopen with `isx run personal`.
@@ -39,7 +41,9 @@ A fresh private worker compares the `core-protocols` triage count on the [Keyclo
 
 ## Customize
 
-Edit `~/.config/keycloak-ai-environment/` and rerun setup. Local edits are preserved. Changed or retired jobs are paused. Rebuilds affect new sandboxes.
+Run `./setup.sh --configure` to change accounts or providers. The release installer accepts the same flag. Press Enter to keep a saved choice. At the private account prompt, enter `-` to return to public-only setup. This leaves existing ISX accounts and workspaces intact. A normal rerun uses the saved settings.
+
+For other changes, edit `~/.config/keycloak-ai-environment/` and rerun setup. Changed or retired jobs are paused. Rebuilds affect new sandboxes.
 
 - `settings.yaml` selects accounts and providers. `models.yaml` sets model and effort by role.
 - Copy a `workers/tpl-worker-*.yaml` file and change its name and parent.

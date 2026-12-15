@@ -35,7 +35,8 @@ render_template() {
             else . end |
             if $name == "tpl-opencode" then
                 .accounts.github = $public | if $bob then .tools += ["bob","opencode-ibm-bob"] else . end
-            elif $name == "tpl-keycloak-private" then .accounts.github = $private
+            elif $name == "tpl-keycloak-private-opencode" then .accounts.github = $private
+            elif .parent == "tpl-keycloak-private" then .parent = "tpl-keycloak-private-opencode"
             elif $name == "tpl-keycloak-orca" then .coordinator["control-over"] = $workers
             else . end' | yq -p=json -o=yaml
     } > "$stage/$name.yaml"
@@ -47,7 +48,7 @@ prepare_profiles() {
     if [[ $choice == both || $choice == all ]]; then provider=openai; fi
     models=$(yq -o=json "$models_file" | jq -ce --arg provider "$provider" '.[$provider] | objects')
     templates=(tpl-opencode tpl-opencode-orca tpl-java-opencode tpl-java-orca tpl-keycloak-opencode)
-    if [[ -n $private ]]; then templates+=(tpl-keycloak-private); fi
+    if [[ -n $private ]]; then templates+=(tpl-keycloak-private-opencode); fi
     workers=()
     for file in "$workers_dir"/*.yaml; do
         name=${file##*/}
@@ -57,7 +58,7 @@ prepare_profiles() {
             if has("coordinator") or has("accounts") or has("host-resources") then
                 error("Workers must inherit their account and isolation settings") else .parent end')
         case "$parent" in
-            tpl-keycloak-private) [[ -n $private ]] || continue ;;
+            tpl-keycloak-private-opencode|tpl-keycloak-private) [[ -n $private ]] || continue ;;
             tpl-keycloak-opencode|tpl-java-opencode|tpl-opencode) ;;
             *) fail "Choose a development template as the parent in $file." ;;
         esac
@@ -81,7 +82,7 @@ prepare_profiles() {
     if [[ -n $private ]]; then
         {
             echo 'environmentRecipes:'
-            orca_recipe keycloak-private 'Keycloak private' tpl-keycloak-private
+            orca_recipe keycloak-private 'Keycloak private' tpl-keycloak-private-opencode
         } > "$stage/orca-keycloak-private.yaml"
     fi
 

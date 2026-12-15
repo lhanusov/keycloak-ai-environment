@@ -15,11 +15,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[[ $# -le 1 ]] || fail 'Usage: ./setup.sh [--check]'
+usage='Usage: ./setup.sh [--configure | --check]'
+[[ $# -le 1 ]] || fail "$usage"
 case "${1:-}" in
-    -h|--help) echo 'Usage: ./setup.sh [--check]'; exit ;;
-    ''|--check) ;;
-    *) fail 'Usage: ./setup.sh [--check]' ;;
+    -h|--help) echo "$usage"; exit ;;
+    ''|--configure|--check) ;;
+    *) fail "$usage" ;;
 esac
 for file in "$repo/setup.sh" "$repo"/scripts/*.sh; do bash -n "$file"; done
 if [[ ${1:-} == --check ]]; then
@@ -73,7 +74,7 @@ if [[ ! -e $isx_config/.init-complete ]]; then
 fi
 if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-admin \
         && id -Gn "$(id -un)" | tr ' ' '\n' | grep -Fxq incus-admin; then
-    sg incus-admin -c "$(printf '%q' "$repo/setup.sh")"
+    sg incus-admin -c "$(printf '%q ' "$repo/setup.sh" "$@")"
     exit
 fi
 
@@ -96,10 +97,19 @@ install_default() {
     fi
 }
 
+configure=false
+choice=openai public= private=
 if [[ -e $settings ]]; then
     choice=$(yq -er '.provider' "$settings")
+    public=$(yq -r '.github // ""' "$settings")
+    private=$(yq -r '.private_github // ""' "$settings")
+fi
+if [[ ! -e $settings || ${1:-} == --configure ]]; then
+    configure=true
+    read -r -p "OpenCode (openai, anthropic, both, ibm-bob, all) [$choice] " answer
+    choice=${answer:-$choice}
 else
-    read -r -p 'OpenCode (openai, anthropic, both, ibm-bob, all) [openai] ' choice
+    echo 'Using saved settings. Rerun with --configure to change providers or GitHub accounts.'
 fi
 bob=false
 case "${choice:=openai}" in
@@ -118,6 +128,9 @@ has_account() {
         any(.[]; .namespace == $ns and (if $name == "" then .default else .account == $name end))' \
         <<< "$available" >/dev/null
 }
+github_names() {
+    jq -r '.[] | select(.namespace == "github" and .account != "inherit") | .account' <<< "$available"
+}
 available=$(list_accounts)
 for account in "${accounts[@]}"; do
     if ! has_account "$account"; then
@@ -126,24 +139,45 @@ for account in "${accounts[@]}"; do
         has_account "$account" || fail "No usable default $account account. Rerun setup after configuring it."
     fi
 done
-if [[ -e $settings ]]; then
-    public=$(yq -er '.github' "$settings")
-    private=$(yq -r '.private_github // ""' "$settings")
-else
-    if ! has_account github; then
+if $configure; then
+    names=$(github_names)
+    if [[ -z $names ]]; then
         isx account add github
         available=$(list_accounts)
+        names=$(github_names)
+        [[ -n $names ]] || fail 'No usable GitHub account. Configure one with isx account add github.'
     fi
-    echo 'Use a GitHub account restricted to public repositories for ordinary workspaces.'
-    jq -r '.[] | select(.namespace == "github") | "  " + .account' <<< "$available"
-    read -r -p 'Public-only GitHub account name: ' public
-    read -r -p 'Separate private GitHub account name (Enter to skip): ' private
+    echo 'Choose an ISX account restricted to public repositories. ISX cannot verify its permissions.'
+    printf 'Available GitHub accounts in ISX:\n%s\n' "$names"
+    suggestion=$public
+    if [[ -z $public && $names != *$'\n'* ]]; then suggestion=$names; fi
+    while true; do
+        read -r -p "Public-only ISX account name${suggestion:+ [Enter for $suggestion]}: " public ||
+            fail 'A public-only ISX GitHub account is required.'
+        public=${public:-$suggestion}
+        if [[ -n $public && $public != inherit ]] && has_account github "$public"; then break; fi
+        echo 'Enter an ISX account name from the list above.' >&2
+    done
+    read -r -p "Separate private ISX account (+ to add, - to clear, Enter to ${private:+keep }${private:-skip}): " answer
+    if [[ $answer == + ]]; then
+        echo 'In ISX, give the private account a different name from the public account.'
+        isx account add github
+        available=$(list_accounts)
+        github_names
+        read -r -p 'Private ISX account name: ' answer
+    fi
+    case "$answer" in
+        -) private= ;;
+        '') ;; # Keep the saved choice.
+        *) private=$answer ;;
+    esac
+else
+    [[ -n $public && $public != inherit ]] && has_account github "$public" ||
+        fail 'Select a usable public-only GitHub account with --configure.'
 fi
-[[ -n $public && $public != inherit ]] && has_account github "$public" ||
-    fail 'Select a public-only ISX GitHub account. Add one with isx account add github.'
 if [[ -n $private ]]; then
     [[ $private != "$public" && $private != inherit ]] && has_account github "$private" ||
-        fail 'Add a separate private account with isx account add github.'
+        fail 'Choose a separate private account with --configure.'
 fi
 
 install_tool() {
@@ -172,9 +206,14 @@ if ! jq -e '.valid and all(.findings[]; .field != "tools" and .field != "account
     jq -r '.findings[].message' <<< "$report" >&2
     fail "Check the default ISX accounts for $choice and rerun setup."
 fi
-if [[ ! -e $settings ]]; then
-    jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
-        '{provider:$provider, github:$github, private_github:$private}' | yq -p=json -o=yaml > "$settings"
+if $configure; then
+    if [[ -e $settings ]]; then
+        provider_choice="$choice" public_name="$public" private_name="$private" yq -i \
+            '.provider = strenv(provider_choice) | .github = strenv(public_name) | .private_github = strenv(private_name)' "$settings"
+    else
+        jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
+            '{provider:$provider, github:$github, private_github:$private}' | yq -p=json -o=yaml > "$settings"
+    fi
 fi
 
 # Orca links the sandbox to the local project by GitHub identity. Only ISX

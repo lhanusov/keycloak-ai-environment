@@ -26,8 +26,13 @@ for path in "$@"; do
         "$orca" repo add --path "$path" --json >/dev/null
     fi
 done
+echo 'In Orca, create a worktree. Under Run on, choose an ISX sandbox. Under Agent, choose OpenCode.'
+echo 'If OpenCode is missing, select Blank Terminal and run opencode inside the sandbox.'
+for path in "$@"; do
+    printf '  %s → %s\n' "${path##*/}" "$(yq -r '[.environmentRecipes[].name] | join(", ")' "$path/orca.yaml")"
+done
 if [[ ! -s $jobs && ! -d $state_dir/jobs ]]; then
-    echo 'Interactive workspaces are ready. Private triage requires a separate private GitHub account.'
+    echo 'To add a separate GitHub account for private triage, rerun the installer with --configure.'
     exit
 fi
 "$orca" vm recipe doctor keycloak-isx --repo-path "$project" --json | jq -e '.ok' >/dev/null ||
