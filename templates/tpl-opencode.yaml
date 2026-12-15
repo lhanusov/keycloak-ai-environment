@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-opencode
-description: General AI sessions with no project checkout
-parent: tpl-minimal
-tools:
-  - opencode: {provider: openai}
-  - idea-backend
-  - orca
-default-action: opencode

@@ -7,24 +7,28 @@ def policy:
     "Report only. Read-only. No edits, commits, pushes, pull requests or external messages."
   elif .mode == "review" or .mode == null then
     "Human review. Make local edits if needed. Never commit, push, open a PR or post externally. Stop and wait for the developer."
-  elif .mode == "draft-pr" then
-    (required("repository") | select(test("^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$")) // error("Expected repository owner/repo")) as $repo |
-    "Draft PR authorized only for \($repo). Verify the remote and base, run relevant tests, commit the requested changes on a new branch and push it to an authorized remote. Open a draft PR only. Never force push, merge or publish unrelated work. Stop on ambiguity or failed checks."
-  else error("Expected mode report, review or draft-pr") end;
+  else error("Expected mode report or review") end;
 
-.task //= $legacy_task |
 required("task") as $task |
 required("worker") as $worker |
-if ($workers | index($worker)) == null then error("Unavailable worker " + $worker) else . end |
+if ($worker | test("^tpl-worker-[a-z0-9-]+$") | not) then error("Expected an ISX worker template name") else . end |
 (if .model == null then {}
 else ($models[.model] // error("Unknown model profile")) |
-     {model: ($provider + "/" + required("model"))} +
+     {model: ((if $provider == "ibm-bob" then "" else "bifrost/" end) + $provider + "/" + required("model"))} +
      (if .effort then {effort: required("effort")} else {} end) end) as $override |
-({template: $worker, agent: "opencode"} + $override) as $delegate |
+({template: ($worker + $suffix), agent: "opencode"} + $override) as $delegate |
+($models.coordinator |
+    (if $provider == "ibm-bob" then "" else "bifrost/" end) + $provider + "/" + required("model") +
+    (if .effort then "#" + required("effort") else "" end)) as $coordinator_model |
 {
-  name: required("name"),
-  schedule: (.schedule // "0 9 * * 1-5"),
-  mode: (.mode // "review"),
+  name: (required("name") | select(test("^[a-z0-9]+(-[a-z0-9]+)*$")) // error("Expected a kebab-case scenario name")),
+  cron: required("schedule"),
+  repo: $workdir,
+  workspace: "existing",
+  workspace_id: $workspace,
+  agent: "opencode",
+  model: $coordinator_model,
+  disabled: true,
   prompt: ( $coordinator + "\nDelegate parameters\n" + ($delegate | tojson) +
     "\n\nWorker publication policy\n" + policy +
     "\n\nWorker task\n" + $task + "\nInputs\n" + ((.inputs // {}) | tojson) )

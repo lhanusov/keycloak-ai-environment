@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: opencode2-ibm-bob
+description: IBM Bob provider for OpenCode 2
+requires: [opencode2, bob]
+downloads:
+  - url: https://codeload.github.com/gcoadour/opencode-ibm-bob/tar.gz/740130a8f94c075399ca5355847c7332395096a9
+    sha256: f34ab9b5fa6775751442169039afe33b43b9fd39560f4c3e4f953200442103e5
+    extract: /opt/opencode-ibm-bob
+files:
+  - path: /home/agentuser/.config/opencode/plugins/ibm-bob.ts
+    owner: agentuser:agentuser
+    content: |
+      import bob from "/opt/opencode-ibm-bob/opencode-ibm-bob-740130a8f94c075399ca5355847c7332395096a9/src/index.ts"
+
+      export default {
+        id: bob.id,
+        setup(context: Parameters<typeof bob.setup>[0]) {
+          process.env.IBM_BOB_READ_BOBSHELL_SETTINGS = "false"
+          if (process.env.BOBSHELL_API_KEY) {
+            process.env.IBM_BOB_API_KEY = process.env.BOBSHELL_API_KEY
+          }
+          return bob.setup(context)
+        },
+      }
+verify: test -r /opt/opencode-ibm-bob/opencode-ibm-bob-740130a8f94c075399ca5355847c7332395096a9/src/v2.ts

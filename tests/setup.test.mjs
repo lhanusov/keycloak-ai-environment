@@ -26,152 +26,143 @@ function fixture(t) {
 }
 
 function laptop(t) {
-  const { home, read, write, stub, run } = fixture(t)
-  stub('uname', 'if [[ $1 == -s ]]; then echo Linux; else echo x86_64; fi')
-  stub('id', 'echo incus-admin')
-  stub('curl', 'exit 55')
-  stub('isx-orca-recipe', 'exit 1')
-  stub('isx', `
+  const f = fixture(t)
+  const dir = '.config/incus-spawn'
+  f.stub('uname', 'if [[ $1 == -s ]]; then echo Linux; else echo x86_64; fi')
+  f.stub('id', 'echo incus-admin')
+  f.stub('curl', 'exit 55')
+  f.stub('herdr', `[[ $* == '--machine coordinator workspace list' ]] || exit 2
+    echo '{"result":{"workspaces":[{"workspace_id":"w1"}]}}'`)
+  f.stub('systemctl', 'echo "$*" >> "$HOME/systemctl"')
+  f.stub('podman', `echo "$*" >> "$HOME/podman"
+    [[ $* != 'container exists keycloak-ai-bifrost' ]]`)
+  f.stub('herdr-automations', 'echo "$*" >> "$HOME/automations-calls"')
+  f.stub('isx', `
     dir="$HOME/.config/incus-spawn"
     echo "$*" >> "$HOME/calls"
     case "$1 \${2:-}" in
       'init ') mkdir -p "$dir/images"; touch "$dir/.init-complete";;
-      'account list') if [[ -f "$dir/added" ]]; then export ADDED=1; fi
-        jq -n '[{namespace:"openai",default:true,problem:env.INCOMPLETE},
-        {namespace:"claude",default:true},{namespace:"bob",default:true},
-        {namespace:"github",account:(env.ONLY_GITHUB // "public"),default:true},
-        (if env.ONLY_GITHUB and env.ADDED == null then empty else {namespace:"github",account:"restricted"} end)]';;
-      'account add') if [[ $3 == github ]]; then touch "$dir/added"; else test "$3" = openai; fi;;
+      'account list') jq -n '[{namespace:"github",account:"public",default:true},
+          {namespace:"github",account:"restricted"},{namespace:"bob",account:"default",default:true}]';;
       'tools validate') test -s "$3";;
-      'templates validate') jq -n '{valid:true,findings:if env.CHATGPT then [{field:"tools",message:"API key required"}] else [] end}';;
-      'templates new') cp "$5" "$dir/images/$3.yaml";;
-      'templates list') jq -n --arg built "$(cat "$HOME/built")" --args '$ARGS.positional |
-        map(split("/")[-1] | rtrimstr(".yaml") | {name:.,built:($built=="yes"),
-          definition_changed:(.==env.STALE),parent_rebuilt:false,version_outdated:false})' "$dir/images/"*.yaml;;
+      'validate '*) echo '{"valid":true}';;
+      'list --format=json')
+        echo '[{"name":"coordinator","parent":"tpl-coordinator","status":"running","mcp_client":true}]';;
+      'exec coordinator') echo 'opencode v2.5.1';;
+      'mcp ')
+        while IFS= read -r line; do
+          case "$(jq -r '.id' <<< "$line")" in
+            1) echo '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"isx"}}}';;
+            2) echo '{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"templates":[{"template":"tpl-worker-keycloak-private","built":true,"tools":["opencode2"],"delegate_agents":[{"agent":"opencode"}]}]}}}';;
+          esac
+        done;;
+      'tools new'|'templates new')
+        folder=tools
+        if [[ $1 == templates ]]; then folder=images; fi
+        shift 2
+        if [[ $1 == --replace ]]; then shift; fi
+        [[ $1 == --from ]]
+        cp "$2" "$dir/$folder/$3.yaml";;
+      'templates list') jq -n --arg built "$(cat "$HOME/built" 2>/dev/null || true)" --args '
+        $ARGS.positional | map(select(endswith(".yaml")) | split("/")[-1] | rtrimstr(".yaml") |
+          {name:., built:($built=="yes"), definition_changed:false,
+           parent_rebuilt:false, version_outdated:false})' "$dir/images/"*.yaml;;
       'build '*) if [[ -z \${DECLINE:-} ]]; then echo yes > "$HOME/built"; fi;;
-      'mcp setup') if [[ -z \${DENY:-} ]]; then
-        yq '{"templates": .coordinator.control-over}' "$dir/images/tpl-keycloak-orca.yaml" > "$dir/mcp.yaml"; fi;;
-      'validate '*) cat > "$HOME/proposed";;
-      'list '*) echo '[{"owner":"orca","owner_id":"orca-1234","parent":"tpl-keycloak-orca","mcp_client":true}]';;
       *) exit 24;;
     esac`)
-  stub('orca-ide', `
-    case "$1 $2" in
-      'repo list') echo '{"result":{"repos":[]}}';;
-      'repo add') test -s "$4/orca.yaml"; git -C "$4" config remote.origin.url >> "$HOME/projects";;
-      'vm recipe') echo '{"ok":true}';;
-      'environment list') echo '{"result":{"environments":[
-        {"id":"wrong","orcadDeployment":{"sshTargetId":"runtime-ssh-other-1234"}},
-        {"id":"pair","orcadDeployment":{"sshTargetId":"runtime-ssh-orca-1234"}}]}}';;
-      *) [[ "$*" == *" --environment pair "* ]]
-         case "$1 $2" in
-           'worktree list') jq -n '{result:{truncated:(env.TRUNCATED!=null),worktrees:[{id:"linked",isMainWorktree:false}]}}';;
-           'automations list') jq -n --slurpfile jobs "$HOME/jobs" '{result:{automations:$jobs}}';;
-           'automations create')
-             [[ $* == *"--workspace id:linked --provider opencode --trigger "* && $* == *" --disabled "* ]]
-             name=$4; while [[ $1 != --prompt ]]; do shift; done
-             jq -cn --arg name "$name" --arg prompt "$2" '{name:$name,id:"job",agentId:"opencode",
-               prompt:$prompt,workspaceMode:"existing",workspaceId:"linked"}' >> "$HOME/jobs"
-             echo '{"result":{"automation":{"id":"job"}}}';;
-           'automations edit') [[ $* == *" --disabled "* ]]; echo "$*" >> "$HOME/paused";;
-           *) exit 43;;
-         esac;;
-    esac`)
-  for (const file of ['jobs', 'built']) write(file, '')
-  function setup(input = '', { configure, ...extra } = {}, error) {
-    const result = run('exec bash setup.sh' + (configure ? ' --configure' : ''), input + '\n', extra)
-    if (error) {
-      assert.notEqual(result.status, 0)
-      assert.match(result.stderr, error)
-    } else assert.equal(result.status, 0, result.stderr)
-    return result.stdout
+  return {
+    ...f,
+    dir,
+    setup(input = '', option = '', extra = {}) {
+      return f.run('exec bash "$KEYCLOAK_INSTALLER" ' + option, input + '\n', {
+        KEYCLOAK_INSTALLER: process.env.KEYCLOAK_INSTALLER || 'setup.sh',
+        ...extra
+      })
+    }
   }
-  return { read, write, setup, exists: path => existsSync(join(home, path)) }
 }
 
-test('retry a mistyped ISX name and enable private access later without replacing another template', t => {
+const normal = 'both\nhttps://bifrost.isx.internal/v1\npublic\n-'
+
+test('installs public profiles and adds private access only when selected', t => {
   const f = laptop(t)
-  const options = { ONLY_GITHUB: 'default' }
-  const first = f.setup('both\nunknown-login\n\n\ny\n', options)
-  assert.match(first, /workspace → OpenCode, GitHub and Java, Keycloak coordinator/)
-  assert.match(first, /Run on.*Agent.*OpenCode/)
-  assert.match(f.read(images + '/tpl-opencode.yaml'), /github: default/)
-  assert.ok(!f.exists(images + '/tpl-keycloak-private-opencode.yaml'))
-  const existing = images + '/tpl-keycloak-private.yaml'
-  f.write(existing, 'name: tpl-keycloak-private\nparent: tpl-keycloak\n')
-  f.setup('\n\n+\nrestricted\n', { ...options, configure: true })
-  assert.match(f.setup('', options), /keycloak-private → Keycloak private/)
-  assert.match(f.read(images + '/tpl-opencode.yaml'), /providers: anthropic[^]*github: default/)
-  assert.match(f.read(images + '/tpl-keycloak-private-opencode.yaml'), /github: restricted/)
-  assert.match(f.read(existing), /parent: tpl-keycloak\n/)
-  assert.match(f.read(images + '/tpl-worker-private.yaml'), /parent: tpl-keycloak-private-opencode/)
-  assert.match(f.read('projects'), /keycloak-private\.git/)
-  assert.equal(JSON.parse(f.read('jobs')).name, 'Keycloak private triage')
+  let result = f.setup(normal)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read(f.dir + '/images/tpl-opencode2-minimal.yaml'), /opencode2-bifrost/)
+  assert.match(f.read(f.dir + '/tools/opencode2-bifrost.yaml'), /X-Isx-Instance-Secret/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /bifrost\/openai\/gpt-6-luna/)
+  assert.doesNotMatch(f.read(f.dir + '/images/tpl-coordinator.yaml'), /keycloak-private/)
+  const before = f.read('calls').match(/^build /gm).length
+  result = f.setup()
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.read('calls').match(/^build /gm).length, before)
+  f.write('.config/keycloak-ai-environment/herdr/workers/tpl-worker-example.yaml',
+    'name: tpl-worker-example\nparent: tpl-opencode2-dev\n')
+  result = f.setup()
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-example/)
+  result = f.setup('\n\n\nrestricted', '--configure')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read(f.dir + '/images/tpl-keycloak-private.yaml'), /github: restricted/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-keycloak-private/)
+  result = f.setup('\n\n\n-', '--configure')
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(f.read(f.dir + '/images/tpl-coordinator.yaml'), /keycloak-private/)
+  assert.ok(existsSync(join(f.home, f.dir, 'images/tpl-keycloak-private.yaml')))
 })
 
-test('only usable accounts and current images reach Orca', t => {
+test('rejects an endpoint outside the ISX route namespace and preserves a conflicting template', t => {
   const f = laptop(t)
-  const input = 'both\npublic\n\ny\n'
-  f.setup(input, { INCOMPLETE: 'incomplete' }, /openai/)
-  assert.match(f.read('calls'), /account add openai/)
-  f.setup(input, { CHATGPT: '1' }, /API key required/)
-  f.setup('ibm-bob\npublic\npublic\n', {}, /separate private account/)
-  assert.ok(!f.exists(config + '/settings.yaml'))
-  f.setup(input, { DECLINE: '1' }, /tpl-opencode/)
-  f.write('built', 'yes')
-  f.setup('', { STALE: 'tpl-worker-keycloak', DECLINE: '1' }, /tpl-worker-keycloak/)
-  assert.ok(!f.exists('projects'))
-  f.setup('y\n')
-  const base = f.read(images + '/tpl-opencode.yaml')
-  assert.match(base, /provider: openai[^]*effort: medium[^]*providers: anthropic[^]*idea-backend/)
-  assert.doesNotMatch(base, /skills:|repos:|coordinator:|restricted|bob/)
-  assert.match(f.read(images + '/tpl-keycloak-orca.yaml'), /gpt-6-luna/)
-  assert.match(f.read('proposed'), /destroy: true/)
-  assert.doesNotMatch(f.read('projects'), /private/)
-  assert.equal(f.read('jobs'), '')
-  f.write(images + '/tpl-worker-keycloak.yaml', '# edited')
-  f.setup('', {}, /Local changes/)
-  assert.equal(f.read(images + '/tpl-worker-keycloak.yaml'), '# edited')
+  assert.match(f.setup(normal.replace('bifrost.isx.internal','localhost')).stderr, /inference-only ISX/)
+  mkdirSync(join(f.home, f.dir, 'images'), { recursive: true })
+  const conflict = f.dir + '/images/tpl-keycloak.yaml'
+  f.write(conflict, 'name: tpl-keycloak\nparent: tpl-agent\n')
+  const result = f.setup(normal)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /using -herdr names/)
+  assert.match(f.read(conflict), /parent: tpl-agent/)
+  assert.match(f.read(f.dir + '/images/tpl-worker-keycloak-herdr.yaml'), /parent: tpl-keycloak-herdr/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-keycloak-herdr/)
 })
 
-test('private triage requires approval and a paired worktree and is registered once', t => {
+test('returns failure if ISX declines to build', t => {
   const f = laptop(t)
-  f.setup('ibm-bob\n\npublic\nrestricted\n', { DENY: '1' }, /isx mcp setup/)
-  f.setup('y\n', { TRUNCATED: '1' }, /linked worktree/)
-  assert.equal(f.read('jobs'), '')
-  assert.match(f.setup(), /automations run job --environment pair/)
-  f.setup()
-  const job = JSON.parse(f.read('jobs'))
-  assert.equal(job.name, 'Keycloak private triage')
-  assert.match(job.prompt, /tpl-worker-private.*ibm-bob\/premium/)
-  assert.match(job.prompt, /Report only[^]*bash \/usr\/local\/bin\/keycloak-private-triage/)
-  assert.match(f.read(images + '/tpl-worker-private.yaml'), /keycloak-private-triage/)
-  assert.match(f.read(images + '/tpl-keycloak-private-opencode.yaml'), /github: restricted/)
-  assert.match(f.read(images + '/tpl-opencode.yaml'), /opencode-ibm-bob/)
-  assert.equal(f.read('calls').match(/^build /gm).length, 1)
-  f.write('jobs', JSON.stringify({ ...job, prompt: 'edited' }))
-  f.setup('', {}, /configuration differs/)
-  f.write('jobs', JSON.stringify({ ...job, enabled: true }))
-  const publicOnly = { ONLY_GITHUB: 'public' }
-  f.setup('anthropic\n\n-\n', { ...publicOnly, configure: true })
-  assert.match(f.read('paused'), /edit job --disabled/)
-  assert.doesNotMatch(f.setup('', publicOnly), /keycloak-private →/)
+  const result = f.setup(normal, '', { DECLINE: '1' })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /tpl-opencode2-minimal is missing or out of date/)
 })
 
-test('custom workers default to review and draft publication needs a repository', t => {
+test('configures the isolated Bifrost service and keeps triage bound to the coordinator', t => {
   const f = laptop(t)
-  f.setup('anthropic\npublic\n\ny\n')
-  f.write(config + '/workers/tpl-worker-java.yaml', 'name: tpl-worker-java\nparent: tpl-java-opencode\n')
-  const file = config + '/scenarios/task.yaml'
-  const spec = 'name: Build\nworker: tpl-worker-java\ntask: Check the build.\n'
-  f.write(file, spec)
-  f.setup()
-  assert.match(JSON.parse(f.read('jobs')).prompt, /tpl-worker-java[^]*Human review/)
-  f.write(file, spec + 'mode: draft-pr\n')
-  f.setup('', {}, /repository/)
-  f.write(file, spec + 'mode: draft-pr\nrepository: org/project\n')
-  f.setup()
-  assert.match(f.read('paused'), /Draft PR authorized only for org\/project/)
+  const result = f.setup('openai\n\npublic\nrestricted')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('podman'), /127.0.0.1:18080:8080/)
+  const route = f.read(f.dir + '/config.yaml')
+  assert.match(route, /keycloak-bifrost\.isx\.internal:/)
+  assert.match(route, /target: 127\.0\.0\.1:18081/)
+  assert.match(route, /tpl-worker-keycloak-private/)
+  const triage = f.setup('', '--triage coordinator w1')
+  assert.equal(triage.status, 0, triage.stderr)
+  assert.match(f.read('.local/share/keycloak-ai-environment/herdr/coordinator-herdr'), /--machine "coordinator"/)
+  const job = f.read('.config/keycloak-ai-environment/herdr/automations/automations.yaml')
+  assert.match(job, /workspace_id: w1/)
+  assert.match(job, /disabled: true/)
+  assert.match(f.read('systemctl'), /enable --now keycloak-ai-triage.service/)
+  const cleared = f.setup('\n\n\n-', '--configure')
+  assert.equal(cleared.status, 0, cleared.stderr)
+  assert.match(f.read('automations-calls'), /pause keycloak-private-triage/)
+  assert.doesNotMatch(f.read(f.dir + '/config.yaml'), /tpl-worker-keycloak-private/)
+})
+
+test('configures IBM Bob without a Bifrost route', t => {
+  const f = laptop(t)
+  const result = f.setup('ibm-bob\npublic\n-')
+  assert.equal(result.status, 0, result.stderr)
+  const minimal = f.read(f.dir + '/images/tpl-opencode2-minimal.yaml')
+  assert.match(minimal, /opencode2-ibm-bob/)
+  assert.match(minimal, /ibm-bob\/premium/)
+  assert.doesNotMatch(minimal, /bifrost/)
+  assert.ok(!existsSync(join(f.home, 'podman')))
 })
 
 test('a bad download never reaches the install path', t => {
@@ -182,10 +173,10 @@ test('a bad download never reaches the install path', t => {
     have() { command -v "$1" >/dev/null; }
     fail() { echo "$*" >&2; exit 1; }
     source scripts/install-host-tools.sh
-    install_asset shared/isx-orca-recipe "$HOME/recipe"`)
+    install_asset linux-x64/herdr "$HOME/herdr"`)
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /checksum mismatch/)
-  assert.ok(!existsSync(join(f.home, 'recipe')))
+  assert.ok(!existsSync(join(f.home, 'herdr')))
 })
 
 test('triage checks all pages, excludes PRs and fails closed on bad data or access', t => {

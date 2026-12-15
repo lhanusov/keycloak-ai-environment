@@ -1,8 +1,0 @@
-# yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-opencode-orca
-description: Blank Orca workspace
-parent: tpl-opencode
-repos:
-  - host-source: ~/.local/share/keycloak-ai-environment/workspace
-    path: ~/workspace
-workdir: ~/workspace

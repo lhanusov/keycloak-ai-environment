@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-coordinator
+description: Coordinate work in approved ISX templates
+parent: tpl-opencode2-minimal
+tools: [opencode2-coordinator]
+coordinator:
+  control-over: [tpl-worker-keycloak]

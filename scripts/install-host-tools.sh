@@ -34,13 +34,6 @@ install_asset() (
 install_host_tools() {
     local bin="$HOME/.local/bin" tool
     mkdir -p "$bin"
-    if [[ $platform == macos-arm64 ]] && have brew; then
-        if ! have isx; then brew install Sanne/tap/incus-spawn; fi
-        if ! have jq; then brew install jq; fi
-        if [[ ! -d /Applications/Orca.app && ! -d $HOME/Applications/Orca.app ]]; then
-            brew install --cask --appdir="$HOME/Applications" stablyai/orca/orca
-        fi
-    fi
     if ! have isx; then
         for tool in isx-proxy git-remote-isx; do
             install_asset "$platform/$tool" "$bin/$tool"
@@ -53,34 +46,8 @@ install_host_tools() {
         install_asset "$platform/yq" "$app_dir/yq"
         export PATH="$app_dir:$PATH"
     fi
-    if ! have isx-orca-recipe; then
-        # These two upstream releases ship the same recipe.
-        case "$(isx --version)" in
-            'isx 0.6.3 '*|'isx 0.6.4 '*) install_asset shared/isx-orca-recipe "$bin/isx-orca-recipe" ;;
-            *) fail 'Install isx-orca-recipe matching your isx release, then rerun setup.' ;;
-        esac
-    fi
-    if [[ $platform == macos-arm64 ]]; then
-        if [[ ! -d /Applications/Orca.app && ! -d $HOME/Applications/Orca.app ]]; then
-            local target="$HOME/Applications/Orca.app"
-            [[ ! -e $target && ! -L $target ]] || fail "Another file occupies $target."
-            download_asset "$platform/Orca.dmg" "$stage/Orca.dmg"
-            mkdir -p "$HOME/Applications" "$stage/volume"
-            hdiutil attach -readonly -nobrowse -mountpoint "$stage/volume" "$stage/Orca.dmg" >/dev/null
-            mounted=true
-            local copy_dir
-            copy_dir=$(mktemp -d "$HOME/Applications/.keycloak-orca.XXXXXXXX")
-            if ! ditto "$stage/volume/Orca.app" "$copy_dir/Orca.app"; then
-                find "$copy_dir" -depth -delete
-                fail 'Could not copy Orca.app.'
-            fi
-            mv "$copy_dir/Orca.app" "$target"
-            rmdir "$copy_dir"
-            hdiutil detach "$stage/volume" >/dev/null
-            mounted=false
-        fi
-    elif ! have orca-ide; then
-        install_asset "$platform/Orca.AppImage" "$app_dir/Orca.AppImage"
-        printf 'Open %s and enable its CLI under Settings → General → Orca CLI.\n' "$app_dir/Orca.AppImage"
+    if ! have herdr; then
+        [[ $platform != macos-arm64 ]] || fail 'Install Herdr TUI 0.9.5 on this Mac and rerun setup.'
+        install_asset "$platform/herdr" "$bin/herdr"
     fi
 }

@@ -1,54 +1,56 @@
 # Keycloak AI Environment
 
-Run OpenCode in ISX sandboxes from Orca Desktop or the CLI. Open the same remote files in IntelliJ IDEA through JetBrains Gateway.
+Run OpenCode 2 in ISX sandboxes, connect through Herdr TUI, and open development files in IntelliJ through JetBrains Gateway.
 
 ## Install
 
-On Linux x64/ARM64 or Apple Silicon macOS 15+, use Bash, Git and curl as your desktop user. Download `keycloak-ai-environment-install.sh` from [Releases](https://github.com/lhanusov/keycloak-ai-environment/releases) when available and run `bash keycloak-ai-environment-install.sh`. To try the PR, run `./setup.sh` from this branch.
+On a Linux laptop with rootless Podman and a systemd user session, run the release installer or `./setup.sh`.
+Run it as your desktop user.
+Choose OpenAI, Anthropic, IBM Bob, or a combination, then select a public-only ISX GitHub account and optional separate private account.
 
-1. In ISX, choose OpenCode or, for Bob alone, Bob Shell. In setup select `openai` (API key), `anthropic`, `both`, `ibm-bob` or `all`. Bob uses the [OpenCode extension](https://github.com/gcoadour/opencode-ibm-bob) and ISX's Bob account.
-2. Choose an **ISX account name** restricted to public repositories. Leave private access blank to skip it. For private triage, enter a separate account name or type `+` to add one with read access to contents and issues in `keycloak/keycloak-private`.
-3. In Orca, enable **General → Orca CLI** and **Experimental → Cloud VM**. For automation, approve the workers in ISX MCP and create a **Keycloak coordinator** worktree under `workspace` when setup asks.
+Setup installs pinned ISX and Herdr binaries when needed.
+For OpenAI and Anthropic, accept the suggested Bifrost URL to install the local gateway and its inference-only ISX route.
+Add your provider keys to the Bifrost dashboard at `http://127.0.0.1:18080`.
+Bob-only setup uses the ISX Bob account and the pinned OpenCode 2 plugin.
 
-## Choose a workspace
+On Apple Silicon macOS 15+, install Herdr TUI first.
+For OpenAI or Anthropic, provide the URL of an existing inference-only ISX host route.
+If a Keycloak template name already belongs to you, setup preserves it and uses a `-herdr` name for the new branch.
 
-Orca lists two projects by default. Create a worktree and choose an ISX sandbox under **Run on**. Under **Agent**, choose **OpenCode**. If it’s missing, choose **Blank Terminal** and run `opencode` inside the sandbox.
+## Start working
 
-| Orca project | Run on | ISX template | Includes |
-| --- | --- | --- | --- |
-| `workspace` | OpenCode | `tpl-opencode-orca` | Blank Git workspace |
-| `workspace` | GitHub and Java | `tpl-java-orca` | GitHub CLI, JDK 25 and Maven 3 |
-| `keycloak` | Keycloak development | `tpl-keycloak-opencode` | Java tools, Keycloak and [AI Skills](https://github.com/lhanusov/keycloak-ai-skills) |
-| `keycloak-private` | Keycloak private | `tpl-keycloak-private-opencode` | Keycloak development plus `keycloak-private` |
-| `workspace` | Keycloak coordinator | `tpl-keycloak-orca` | ISX MCP delegation to approved workers |
+| Template | Includes |
+| --- | --- |
+| `tpl-opencode2-minimal` | OpenCode 2 in an empty `~/sandbox` |
+| `tpl-opencode2-dev` | OpenCode 2, Java, Maven, Node.js, pnpm, Podman, review tools and IntelliJ |
+| `tpl-keycloak` | Dev tools, public Keycloak checkout and Keycloak AI Skills |
+| `tpl-keycloak-private` | Public and private Keycloak checkouts with a separate account |
 
-For a CLI session without a repository use `isx branch personal --from tpl-opencode`. Use `tpl-java-opencode` for Java. Reopen with `isx run personal`.
+Run `isx branch personal --from tpl-opencode2-minimal`, then find the machine in Herdr.
+Resume from the CLI with `isx run personal`.
+In ISX, press F9 on a development instance and choose the Gateway action.
 
-## IntelliJ IDEA
+## Private triage
 
-Install [JetBrains Gateway](https://www.jetbrains.com/remote-development/gateway/) on your laptop. Open the same remote files the agent edits.
+The only bundled scenario compares dashboard and GitHub triage counts and reports unassigned issue links.
+It launches a fresh worker through the coordinator and saves the report inside ISX.
+The weekday 09:00 schedule starts disabled.
 
-- **ISX repository or worker** — press **F9 → Open repo in Gateway** on a running instance, or **F12 → g** in `isx shell`.
-- **Orca worktree** — find the instance with `isx list` and run `~/.local/bin/keycloak-idea <orca-sandbox>`. If several worktrees exist, pass the absolute worktree path as the second argument.
+Use an ISX build that supports OpenCode 2 delegation.
+The companion patch is developed separately.
+Approve the worker in ISX MCP and start the coordinator from `tpl-coordinator`.
+Create a Herdr workspace on that coordinator in `/home/agentuser/sandbox`.
+Run `./setup.sh --triage MACHINE WORKSPACE_ID` to install the dedicated scheduler configuration.
+Use `keycloak-herdr-automations run keycloak-private-triage` for an on-demand run or `keycloak-herdr-automations resume keycloak-private-triage` to enable the schedule.
+On macOS, start `keycloak-herdr-automations daemon` in your login session for scheduled runs.
 
-Optional [indexing](https://github.com/Sanne/incus-spawn/blob/v0.6.4/docs/TOOLS.md#jetbrains-intellij-gateway) can run before opening a large checkout with `isx exec <sandbox> -- idea-warm-up <absolute-project-path>`.
+## Configure and test
 
-## Try private triage
+Run `./setup.sh --configure` to change accounts or providers.
+Enter `-` at the private-account prompt to clear it and pause the managed triage job.
+Edit role defaults in `~/.config/keycloak-ai-environment/herdr/models.yaml`.
+Add a worker YAML file in `~/.config/keycloak-ai-environment/herdr/workers/` and approve the built template in ISX MCP.
+Use the [triage scenario](scenarios/keycloak-private-triage.yaml) as the starting point for a custom job.
 
-Choose **Automations → Keycloak private triage → Run now** or use the command printed by setup. This is the only bundled job. It starts paused and requires private access. Enable its weekday 09:00 schedule in Orca when ready. Keep the laptop awake and the coordinator running.
-
-A fresh private worker compares the `core-protocols` triage count on the [Keycloak dashboard](https://www.keycloak.org/dashboard/bugs) with GitHub. Its report contains counts and private links to unassigned issues. Access failures leave the count unknown. The coordinator saves the report in Orca and under `~/.local/state/keycloak-ai-environment/reports/` inside its sandbox. It removes a successful, unchanged worker and retains failures for follow-up via `isx shell <sandbox> --task`.
-
-## Customize
-
-Run `./setup.sh --configure` to change accounts or providers. The release installer accepts the same flag. Press Enter to keep a saved choice. At the private account prompt, enter `-` to return to public-only setup. This leaves existing ISX accounts and workspaces intact. A normal rerun uses the saved settings.
-
-For other changes, edit `~/.config/keycloak-ai-environment/` and rerun setup. Changed or retired jobs are paused. Rebuilds affect new sandboxes.
-
-- `settings.yaml` selects accounts and providers. `models.yaml` sets model and effort by role.
-- Copy a `workers/tpl-worker-*.yaml` file and change its name and parent.
-- Copy [the scenario](scenarios/keycloak-private-triage.yaml) under `scenarios/` and change the name, worker, task and initial schedule. Set later schedules in Orca.
-
-`report` requests a read-only check. `review` (default) keeps edits for a person. `draft-pr` requires an explicit `repository`. These are agent instructions. Enforce permissions with scoped accounts.
-
-For contributors, run `./setup.sh --check` and `node --test` with jq, Mike Farah yq v4 and xmllint installed. Build the release asset with `scripts/package-release.sh HEAD > keycloak-ai-environment-install.sh`.
+Run `./setup.sh --check`, `node tests/setup.test.mjs` and `python3 tests/test_bifrost_relay.py`.
+Build the release artifact with `scripts/package-release.sh HEAD > keycloak-ai-environment-install.sh`.

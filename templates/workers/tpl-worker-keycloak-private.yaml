@@ -1,4 +1,4 @@
-name: tpl-worker-private
+name: tpl-worker-keycloak-private
 description: Private Keycloak tasks
-parent: tpl-keycloak-private-opencode
+parent: tpl-keycloak-private
 tools: [keycloak-private-triage]

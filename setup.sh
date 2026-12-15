@@ -1,56 +1,25 @@
 #!/usr/bin/env bash
-# Run as the developer who uses Orca Desktop.
 set -euo pipefail
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 repo=$(cd "$(dirname "$0")" && pwd -P)
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-coordinator=tpl-keycloak-orca
-source "$repo/scripts/profiles.sh"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
-mounted=false
-cleanup() {
-    if $mounted; then hdiutil detach "$stage/volume" >/dev/null || return 1; fi
-    find "$stage" -depth -delete
-}
-trap cleanup EXIT
-
-usage='Usage: ./setup.sh [--configure | --check]'
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:$HOME/.local/share/keycloak-ai-environment"
+usage='Usage: ./setup.sh [--configure | --check | --triage MACHINE WORKSPACE_ID]'
+if [[ ${1:-} == --triage ]]; then
+    shift
+    exec bash "$repo/scripts/setup-herdr-triage.sh" "$@"
+fi
 [[ $# -le 1 ]] || fail "$usage"
 case "${1:-}" in
     -h|--help) echo "$usage"; exit ;;
-    ''|--configure|--check) ;;
+    --check) exec bash "$repo/scripts/check-herdr-templates.sh" ;;
+    ''|--configure) ;;
     *) fail "$usage" ;;
 esac
-for file in "$repo/setup.sh" "$repo"/scripts/*.sh; do bash -n "$file"; done
-if [[ ${1:-} == --check ]]; then
-    have jq && have yq || fail 'The offline check needs jq and Mike Farah yq v4.'
-    choice=all bob=true public=public private=private
-    workers_dir="$repo/templates/workers"
-    scenarios_dir="$repo/scenarios"
-    models_file="$repo/config/models.yaml"
-    prepare_profiles
-    yq -r '.files[0].content' "$repo/config/keycloak-private-triage.yaml" | bash -n
-    if have isx; then
-        cd "$stage"
-        mkdir -p .incus-spawn/{images,tools}
-        for tool in opencode-ibm-bob keycloak-private-triage; do
-            isx tools validate "$repo/config/$tool.yaml"
-            cp "$repo/config/$tool.yaml" .incus-spawn/tools/
-        done
-        for name in "${templates[@]}"; do
-            isx templates validate "$stage/$name.yaml"
-            # Project-local definitions cannot include host sources or coordinator privileges.
-            if [[ $name != "$coordinator" ]]; then
-                yq 'del(.repos[] | select(has("host-source")))' "$stage/$name.yaml" > ".incus-spawn/images/$name.yaml"
-            fi
-        done
-    else
-        echo 'Skipping template validation until isx is installed.'
-    fi
-    echo 'Checked installer files, templates and scenarios.'
-    exit
-fi
+source "$repo/scripts/render-herdr-templates.sh"
+stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-setup.XXXXXXXX")
+trap 'find "$stage" -depth -delete' EXIT
+
 [[ $EUID != 0 ]] || fail 'Run setup as the developer, without sudo.'
 for tool in curl git; do have "$tool" || fail "Install $tool and rerun setup."; done
 case "$(uname -s)/$(uname -m)" in
@@ -62,14 +31,15 @@ case "$(uname -s)/$(uname -m)" in
 esac
 
 app_dir="$HOME/.local/share/keycloak-ai-environment"
-state_dir="$HOME/.local/state/keycloak-ai-environment"
+state_dir="$HOME/.local/state/keycloak-ai-environment/herdr"
+umask 077
 isx_config="$HOME/.config/incus-spawn"
 mkdir -p "$app_dir" "$state_dir/templates"
 source "$repo/scripts/install-host-tools.sh"
 install_host_tools
 
 if [[ ! -e $isx_config/.init-complete ]]; then
-    echo 'In isx init choose OpenCode, or Bob Shell for Bob only. Use a public-only GitHub account.'
+    echo 'Initialize ISX with a public-only GitHub account.'
     isx init
 fi
 if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-admin \
@@ -78,12 +48,12 @@ if [[ $platform != macos-arm64 ]] && ! id -Gn | tr ' ' '\n' | grep -Fxq incus-ad
     exit
 fi
 
-config_dir="$HOME/.config/keycloak-ai-environment"
+config_dir="$HOME/.config/keycloak-ai-environment/herdr"
 settings="$config_dir/settings.yaml"
-workers_dir="$config_dir/workers"
 scenarios_dir="$config_dir/scenarios"
+workers_dir="$config_dir/workers"
 models_file="$config_dir/models.yaml"
-mkdir -p "$workers_dir" "$scenarios_dir" "$isx_config/tools"
+mkdir -p "$scenarios_dir" "$workers_dir" "$isx_config/tools" "$isx_config/images"
 
 # Refresh installer defaults only while the local copy is unchanged.
 install_default() {
@@ -98,11 +68,17 @@ install_default() {
 }
 
 configure=false
-choice=openai public= private=
+choice=openai public= private= gateway= managed_gateway=false
+saved_choice= saved_private= keycloak_suffix=
 if [[ -e $settings ]]; then
     choice=$(yq -er '.provider' "$settings")
+    managed_gateway=$(yq -r '.managed_gateway // false' "$settings")
+    gateway=$(yq -r '.gateway // ""' "$settings")
     public=$(yq -r '.github // ""' "$settings")
     private=$(yq -r '.private_github // ""' "$settings")
+    keycloak_suffix=$(yq -r '.keycloak_suffix // ""' "$settings")
+    saved_choice=$choice
+    saved_private=$private
 fi
 if [[ ! -e $settings || ${1:-} == --configure ]]; then
     configure=true
@@ -111,15 +87,28 @@ if [[ ! -e $settings || ${1:-} == --configure ]]; then
 else
     echo 'Using saved settings. Rerun with --configure to change providers or GitHub accounts.'
 fi
-bob=false
-case "${choice:=openai}" in
-    openai) accounts=(openai) ;;
-    anthropic) accounts=(claude) ;;
-    both) accounts=(openai claude) ;;
-    ibm-bob|bob) choice=ibm-bob; accounts=(bob); bob=true ;;
-    all) accounts=(openai claude bob); bob=true ;;
-    *) fail 'Choose openai, anthropic, both, ibm-bob or all.' ;;
+case "$choice" in
+    openai|anthropic|both|ibm-bob|all) ;;
+    *) fail 'Select openai, anthropic, both, ibm-bob or all.' ;;
 esac
+if [[ $choice != ibm-bob ]]; then
+    if $configure; then
+        if [[ -z $gateway && $platform != macos-arm64 ]]; then
+            gateway=https://keycloak-bifrost.isx.internal/v1
+            managed_gateway=true
+        fi
+        read -r -p "Inference-only Bifrost URL ${gateway:+[$gateway]}: " answer
+        if [[ -n $answer && $answer != "$gateway" ]]; then
+            managed_gateway=false
+            gateway=$answer
+        fi
+    fi
+    [[ $gateway =~ ^https://[a-z0-9][a-z0-9.-]*\.internal/v1$ ]] ||
+        fail 'Use an inference-only ISX host route at https://NAME.internal/v1.'
+else
+    gateway=
+    managed_gateway=false
+fi
 list_accounts() {
     isx account list --format=json | jq -c '[.[] | select(.problem == null) | {namespace,account,default}]'
 }
@@ -132,13 +121,11 @@ github_names() {
     jq -r '.[] | select(.namespace == "github" and .account != "inherit") | .account' <<< "$available"
 }
 available=$(list_accounts)
-for account in "${accounts[@]}"; do
-    if ! has_account "$account"; then
-        isx account add "$account"
-        available=$(list_accounts)
-        has_account "$account" || fail "No usable default $account account. Rerun setup after configuring it."
-    fi
-done
+if [[ $choice == all || $choice == ibm-bob ]] && ! has_account bob; then
+    isx account add bob
+    available=$(list_accounts)
+    has_account bob || fail 'Configure a usable default IBM Bob account in ISX.'
+fi
 if $configure; then
     names=$(github_names)
     if [[ -z $names ]]; then
@@ -180,79 +167,115 @@ if [[ -n $private ]]; then
         fail 'Choose a separate private account with --configure.'
 fi
 
-install_tool() {
-    install_default "$repo/config/$1.yaml" "$isx_config/tools/$1.yaml"
-    isx tools validate "$isx_config/tools/$1.yaml"
-}
-if $bob; then install_tool opencode-ibm-bob; fi
-if [[ -n $private ]]; then install_tool keycloak-private-triage; fi
 install_default "$repo/config/models.yaml" "$models_file"
-for file in "$repo"/templates/workers/*.yaml; do install_default "$file" "$workers_dir/${file##*/}"; done
-mkdir -p "$state_dir/defaults/scenarios"
-for file in "$repo"/scenarios/*.yaml; do
-    # A deleted scenario must stay deleted on the next run.
-    snapshot="$state_dir/defaults/scenarios/${file##*/}"
-    if [[ -e $scenarios_dir/${file##*/} || ! -e $snapshot ]]; then
-        install_default "$file" "$scenarios_dir/${file##*/}" "$snapshot"
-    fi
+for file in "$repo"/templates/workers/*.yaml; do
+    [[ ${file##*/} != tpl-worker-keycloak-private.yaml || -n $private ]] || continue
+    install_default "$file" "$workers_dir/${file##*/}"
 done
-install_default "$repo/scripts/idea.sh" "$HOME/.local/bin/keycloak-idea"
-prepare_profiles
-
-# ISX lists ChatGPT sign-ins as complete but warns that OpenCode needs an API key.
-report=$(isx templates validate "$stage/tpl-opencode.yaml" --format=json) ||
-    fail "ISX could not validate the OpenCode template for $choice."
-if ! jq -e '.valid and all(.findings[]; .field != "tools" and .field != "accounts")' <<< "$report" >/dev/null; then
-    jq -r '.findings[].message' <<< "$report" >&2
-    fail "Check the default ISX accounts for $choice and rerun setup."
+mkdir "$stage/templates"
+render_herdr_templates "$repo" "$stage/templates" "$public" "$private" "$workers_dir"
+custom_tools=(opencode2 opencode2-coordinator keycloak-node24 pnpm sandbox-idea)
+if [[ $choice != ibm-bob ]]; then
+    render_bifrost_tool "$gateway" "$choice" "$models_file" "$stage/opencode2-bifrost.yaml"
+    yq -i '.tools += ["opencode2-bifrost"]' "$stage/templates/tpl-opencode2-minimal.yaml"
+    custom_tools+=(opencode2-bifrost)
 fi
-if $configure; then
-    if [[ -e $settings ]]; then
-        provider_choice="$choice" public_name="$public" private_name="$private" yq -i \
-            '.provider = strenv(provider_choice) | .github = strenv(public_name) | .private_github = strenv(private_name)' "$settings"
-    else
-        jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" \
-            '{provider:$provider, github:$github, private_github:$private}' | yq -p=json -o=yaml > "$settings"
-    fi
+if [[ $choice == ibm-bob || $choice == all ]]; then
+    yq -i '.tools += ["opencode2-ibm-bob"]' "$stage/templates/tpl-opencode2-minimal.yaml"
+    custom_tools+=(opencode2-ibm-bob)
+fi
+set_herdr_model "$stage/templates/tpl-opencode2-minimal.yaml" general "$choice" "$models_file"
+set_herdr_model "$stage/templates/tpl-opencode2-dev.yaml" development "$choice" "$models_file"
+set_herdr_model "$stage/templates/tpl-coordinator.yaml" coordinator "$choice" "$models_file"
+
+templates=(tpl-opencode2-minimal tpl-opencode2-dev tpl-keycloak)
+if [[ -n $private ]]; then
+    templates+=(tpl-keycloak-private)
+    custom_tools+=(keycloak-private-triage)
+fi
+for file in "$stage/templates"/tpl-worker-*.yaml; do
+    [[ -e $file ]] || continue
+    name=${file##*/}
+    templates+=("${name%.yaml}")
+done
+templates+=(tpl-coordinator)
+
+# Give the Keycloak branch distinct names when a laptop owns the original names.
+[[ -z $keycloak_suffix || $keycloak_suffix == -herdr ]] || fail 'Invalid saved Keycloak template suffix.'
+if [[ -z $keycloak_suffix ]]; then
+    for name in "${templates[@]}"; do
+        case "$name" in tpl-keycloak*|tpl-worker-*) ;; *) continue ;; esac
+        target="$isx_config/images/$name.yaml"
+        if [[ -L $target ]] || { [[ -e $target ]] &&
+                ! cmp -s "$stage/templates/$name.yaml" "$target" &&
+                ! cmp -s "$state_dir/templates/$name.yaml" "$target"; }; then
+            keycloak_suffix=-herdr
+            echo "Keeping $target and using -herdr names for the new Keycloak templates."
+            break
+        fi
+    done
+fi
+if [[ -n $keycloak_suffix ]]; then
+    for i in "${!templates[@]}"; do
+        name=${templates[$i]}
+        case "$name" in
+            tpl-keycloak*|tpl-worker-*)
+                yq -i '
+                    .name += "-herdr" |
+                    with(select(.parent == "tpl-keycloak" or .parent == "tpl-keycloak-private"); .parent += "-herdr")
+                ' "$stage/templates/$name.yaml"
+                mv "$stage/templates/$name.yaml" "$stage/templates/$name-herdr.yaml"
+                templates[$i]=$name-herdr
+                ;;
+        esac
+    done
+    yq -i '.coordinator.control-over[] += "-herdr"' "$stage/templates/tpl-coordinator.yaml"
 fi
 
-# Orca links the sandbox to the local project by GitHub identity. Only ISX
-# needs the actual checkout. A blank host-source exports no remote or files.
-projects=()
-prepare_project() {
-    local project="$app_dir/$1" origin="https://github.com/$2.git"
-    if [[ ! -e $project && ! -L $project ]]; then
-        git init -q -b main "$project"
-        git -C "$project" -c user.name=Workspace -c user.email=workspace@localhost \
-            commit --allow-empty -qm "Initialize blank workspace"
-        git -C "$project" config remote.origin.url "$origin"
-        git -C "$project" config remote.origin.skipDefaultUpdate true
-        git -C "$project" config push.default nothing
+# Inspect every target before changing any tools or templates.
+check_owned() {
+    local desired=$1 target=$2 snapshot=$3
+    if [[ -L $target ]] ||
+        { [[ -e $target ]] && ! cmp -s "$desired" "$target" && ! cmp -s "$snapshot" "$target"; }; then
+        fail "Existing definition at $target. Setup preserves files it does not own."
     fi
-    [[ -d $project/.git && ! -L $project && $(git -C "$project" config --get remote.origin.url) == "$origin" ]] ||
-        fail "Expected $origin in $project."
-    projects+=("$project")
 }
-prepare_project workspace lhanusov/keycloak-ai-environment
-prepare_project keycloak keycloak/keycloak
-if [[ -n $private ]]; then prepare_project keycloak-private keycloak/keycloak-private; fi
-[[ $(git -C "$app_dir/workspace" rev-list --count --branches --tags) == 1 &&
-    -z $(git -C "$app_dir/workspace" ls-tree HEAD) ]] || fail "Expected an empty seed repository at $app_dir/workspace."
-
-# Replace only our own unmodified definitions.
+for name in "${custom_tools[@]}"; do
+    if [[ $name != opencode2-bifrost ]]; then cp "$repo/config/$name.yaml" "$stage/$name.yaml"; fi
+    check_owned "$stage/$name.yaml" "$isx_config/tools/$name.yaml" "$state_dir/defaults/$name.yaml"
+    isx tools validate "$stage/$name.yaml"
+done
 for name in "${templates[@]}"; do
-    target="$isx_config/images/$name.yaml"
-    previous="$state_dir/templates/$name.yaml"
+    check_owned "$stage/templates/$name.yaml" "$isx_config/images/$name.yaml" "$state_dir/templates/$name.yaml"
+done
+for name in "${custom_tools[@]}"; do
+    target="$isx_config/tools/$name.yaml"
     desired="$stage/$name.yaml"
     if [[ ! -e $target ]]; then
-        isx templates new "$name" --from "$desired"
+        isx tools new --from "$desired" "$name"
     elif ! cmp -s "$desired" "$target"; then
-        cmp -s "$previous" "$target" || fail "Local changes in $target. Review before retrying."
-        isx templates new "$name" --from "$desired" --replace
+        isx tools new --replace --from "$desired" "$name"
     fi
-    cp "$desired" "$previous"
+    cp "$target" "$state_dir/defaults/$name.yaml"
 done
-# Include the descendants of each changed template, leaving unrelated branches alone.
+
+for name in "${templates[@]}"; do
+    target="$isx_config/images/$name.yaml"
+    desired="$stage/templates/$name.yaml"
+    if [[ ! -e $target ]]; then
+        isx templates new --from "$desired" "$name"
+    elif ! cmp -s "$desired" "$target"; then
+        isx templates new --replace --from "$desired" "$name"
+    fi
+    cp "$target" "$state_dir/templates/$name.yaml"
+done
+
+if [[ $managed_gateway == true ]]; then
+    [[ $gateway == https://keycloak-bifrost.isx.internal/v1 ]] || fail 'Managed Bifrost requires its reserved ISX route.'
+    source "$repo/scripts/setup-bifrost.sh"
+    start_managed_bifrost
+fi
+
 current_templates() {
     isx templates list --format=json | jq -r '
         .[] | select(.built and .version_outdated == false and
@@ -261,49 +284,35 @@ current_templates() {
 current=$(current_templates)
 rebuild=()
 for name in "${templates[@]}"; do
-    parent=$(yq -r '.parent' "$stage/$name.yaml")
+    parent=$(yq -r '.parent' "$stage/templates/$name.yaml")
     if ! grep -Fxq "$name" <<< "$current" || [[ " ${rebuild[*]-} " == *" $parent "* ]]; then
         rebuild+=("$name")
     fi
 done
-if [[ -n ${rebuild[*]-} ]]; then
-    isx build "${rebuild[@]}"
-    # ISX returns success even when a user declines the rebuild.
-    current=$(current_templates)
-    for name in "${templates[@]}"; do
-        grep -Fxq "$name" <<< "$current" || fail "$name is missing or out of date. Rerun setup and accept the rebuild."
-    done
-fi
-printf 'Open a plain session with %q branch personal --from tpl-opencode\n' "$(command -v isx)"
-workers_approved() {
-    [[ -s $isx_config/mcp.yaml ]] && yq -o=json "$isx_config/mcp.yaml" |
-        jq -e --argjson required "$worker_names" '($required - (.templates // [])) == []' >/dev/null
-}
-if [[ -s $stage/jobs ]] && ! workers_approved; then
-    echo "In ISX MCP setup, approve these workers for delegation: ${workers[*]}"
-    isx mcp setup
-    workers_approved || fail "Confirm ${workers[*]} with isx mcp setup, then rerun setup."
-fi
+if [[ ${#rebuild[@]} -gt 0 ]]; then isx build "${rebuild[@]}"; fi
+current=$(current_templates)
+for name in "${templates[@]}"; do
+    grep -Fxq "$name" <<< "$current" || fail "$name is missing or out of date."
+done
 
-# The recipe needs permission to retire its own instances. Never rewrite an
-# existing drivers section or print the account settings in this file.
-config="$isx_config/config.yaml"
-permission='drivers: {orca: {destroy: true}}'
-if [[ ! -e $config ]] || ! grep -q '^drivers:' "$config"; then
-    read -r -p 'Allow Orca to destroy its own ISX workspaces when removed? [y/N] ' answer
-    [[ $answer == y || $answer == Y ]] || fail "Configure $permission in $config and rerun setup."
-    { if [[ -e $config ]]; then cat "$config" || exit 1; fi; printf '\n%s\n' "$permission"; } |
-        isx validate --kind=config - --format=json >/dev/null ||
-        fail "Merge $permission into $config and rerun setup."
-    (umask 077; printf '\n%s\n' "$permission" >> "$config")
-elif ! grep -Fxq "$permission" "$config"; then
-    echo "Keep your drivers settings. Verify drivers.orca.destroy is true in $config."
+if [[ -f $config_dir/automations/automations.yaml ]] &&
+        [[ $saved_private != "$private" || $saved_choice != "$choice" ]]; then
+    scheduler="$HOME/.local/bin/keycloak-herdr-automations"
+    [[ -x $scheduler ]] || fail 'Pause the existing private triage job before changing its provider or account.'
+    "$scheduler" pause keycloak-private-triage
+    echo 'Private triage is paused after the account or provider change.'
 fi
-
-install_default "$stage/orca.yaml" "$app_dir/workspace/orca.yaml"
-# Reuse the previous installer's snapshot for the existing public checkout.
-install_default "$stage/orca-keycloak.yaml" "$app_dir/keycloak/orca.yaml" "$state_dir/orca.yaml"
+jq -n --arg provider "$choice" --arg github "$public" --arg private "$private" --arg gateway "$gateway" \
+    --argjson managed_gateway "$managed_gateway" --arg keycloak_suffix "$keycloak_suffix" \
+    '{provider:$provider,github:$github,private_github:$private,gateway:$gateway,
+      managed_gateway:$managed_gateway,keycloak_suffix:$keycloak_suffix}' |
+    yq -p=json -o=yaml > "$stage/settings.yaml"
+cp "$stage/settings.yaml" "$settings"
 if [[ -n $private ]]; then
-    install_default "$stage/orca-keycloak-private.yaml" "$app_dir/keycloak-private/orca.yaml"
+    install_default "$repo/scenarios/keycloak-private-triage.yaml" "$scenarios_dir/keycloak-private-triage.yaml"
+    if ! have herdr-automations; then install_asset "$platform/herdr-automations" "$HOME/.local/bin/herdr-automations"; fi
 fi
-"$repo/scripts/setup-orca.sh" "$stage/jobs" "$state_dir" "${projects[@]}"
+echo 'Interactive templates built. Start one with isx branch personal --from tpl-opencode2-minimal.'
+if [[ -n $private ]]; then
+    echo 'To configure private triage, start the approved coordinator and run setup.sh --triage MACHINE WORKSPACE_ID.'
+fi

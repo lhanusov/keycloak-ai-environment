@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: pnpm
+description: Package manager for Keycloak JavaScript development
+requires: [keycloak-node24]
+run:
+  - npm install -g --prefix /usr/local pnpm@11.1.1
+  - test "$(pnpm --version)" = 11.1.1

@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: opencode2
+description: OpenCode 2 standalone CLI
+downloads:
+  - url: https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64-baseline.tar.gz
+    sha256: 44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+    arch: x86_64
+    extract: /opt/opencode2
+  - url: https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-arm64.tar.gz
+    sha256: 6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
+    arch: aarch64
+    extract: /opt/opencode2
+run:
+  - |
+    cat > /usr/local/bin/opencode <<'OPEN_CODE'
+    #!/bin/sh
+    if [ "$#" -eq 0 ] && [ -n "${ISX_OPENCODE_MODEL:-}" ]; then
+        set -- mini --standalone --model "$ISX_OPENCODE_MODEL"
+    else
+        case "${1:-}" in
+            --model|--model=*|-m|--agent|--agent=*|--prompt|--prompt=*|-p)
+                # Herdr starts OpenCode with interactive flags at the root.
+                set -- mini --standalone "$@"
+                ;;
+        esac
+    fi
+    exec /opt/opencode2/opencode "$@"
+    OPEN_CODE
+    chmod 0755 /usr/local/bin/opencode
+  - test "$(/usr/local/bin/opencode --version)" = "opencode v2.5.1"
+run_as_user:
+  - mkdir -p "$HOME/sandbox"
+actions:
+  - id: launch
+    label: Open OpenCode 2
+    type: shell
+    command: /usr/local/bin/opencode

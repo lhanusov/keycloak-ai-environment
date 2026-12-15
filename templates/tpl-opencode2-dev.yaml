@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-opencode2-dev
+description: Java and JavaScript development with OpenCode 2
+parent: tpl-opencode2-minimal
+tools: [pnpm, maven-3, podman, gh, sandbox-idea]
+packages: [java-25-openjdk-devel, ripgrep, fd-find, jq, yq, tree, difftastic]
+env:
+  - name: JAVA_HOME
+    value: /usr/lib/jvm/java-25-openjdk
