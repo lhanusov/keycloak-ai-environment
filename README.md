@@ -1,0 +1,30 @@
+# Keycloak AI Environment
+
+Run native Pi in ISX sandboxes from Herdr TUI or the CLI. The installer registers the upstream Herdr Automations TUI plugin and builds public development profiles.
+
+## Install
+
+Run the release installer or `./setup.sh` as your desktop user. Setup installs ISX and Herdr where needed. On Apple Silicon macOS 15+, install Herdr TUI first.
+
+Choose OpenAI, Anthropic, or both. ISX provides the credentials. OpenAI needs an ISX API-key account. For Claude, ISX accepts an Anthropic API key, Claude OAuth, or a Vertex AI account. With a Vertex AI account, choose `anthropic` for Claude or `both` for OpenAI and Claude. ISX routes the Claude requests through Vertex AI. Choose an ISX GitHub account restricted to public repositories.
+
+| Start from | Includes |
+| --- | --- |
+| `tpl-pi-minimal` | Pi in an empty `~/sandbox` |
+| `tpl-pi-dev` | Empty sandbox with Java, Maven, Node, pnpm, Podman, review tools and IntelliJ |
+| `tpl-keycloak` | Public Keycloak checkout and Keycloak AI Skills |
+| `tpl-coordinator` | Native ISX MCP coordination for approved public workers |
+
+## Work in a sandbox
+
+Run `isx branch personal --from tpl-pi-minimal` to start Pi from the CLI. In Herdr, open the registered machine and run `cd ~/sandbox && pi`. Use `pi --continue` in that workspace or `isx run personal` from the laptop to resume. Use `/model` inside Pi to choose a model. In the ISX TUI, press F9 on a development instance for Gateway.
+
+Edit the Pi defaults in `~/.config/keycloak-ai-environment/herdr/models.yaml` and rerun setup. To add a public worker, copy the installed worker YAML in the `workers/` configuration folder, choose a unique name and a public parent, then rerun setup and approve the worker in ISX MCP.
+
+## Upstream support
+
+The official Herdr Automations board is available with `herdr plugin pane open --plugin dnzzl.automations --entrypoint board --placement overlay`. Version 0.15.0 schedules local Herdr sessions. Laptop jobs that target a saved SSH machine and serialization across jobs require upstream support.
+
+Stock ISX 0.6.4 provides OpenAI and Anthropic account integration for Pi. IBM Bob through the ISX account, private-provider restrictions for Auto routing, and private Keycloak profiles and scheduled triage require upstream support. The installer provisions public profiles only. Existing installer-managed jobs are paused on upgrade. Earlier private template chains are preserved, and the new profiles use `-native` names when needed.
+
+Run `./setup.sh --configure` to change accounts or providers. Run `./setup.sh --check` and `node tests/setup.test.mjs` to validate the installer.

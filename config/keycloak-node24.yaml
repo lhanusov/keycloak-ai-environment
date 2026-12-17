@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: keycloak-node24
+description: Node.js 24 for Keycloak's frontend toolchain
+downloads:
+  - url: https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-x64.tar.gz
+    sha256: 361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9
+    arch: x86_64
+    extract: /opt/keycloak-node
+  - url: https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-arm64.tar.gz
+    sha256: 95c264150aceb7f3437a29fd6984924f5f8d1511ea3cbd6c508b83f6c555dae2
+    arch: aarch64
+    extract: /opt/keycloak-node
+env:
+  - name: NODE_EXTRA_CA_CERTS
+    value: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+run:
+  - |
+    case "$(uname -m)" in
+      x86_64) platform=x64 ;;
+      aarch64) platform=arm64 ;;
+      *) exit 1 ;;
+    esac
+    dir=/opt/keycloak-node/node-v24.22.2-linux-$platform/bin
+    ln -s "$dir/node" /usr/local/bin/node
+    ln -s "$dir/npm" /usr/local/bin/npm
+    test "$(node --version)" = v24.22.2

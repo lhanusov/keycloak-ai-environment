@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://isx.run/schema/tool.json
+name: sandbox-idea
+description: Open the general development folder in JetBrains Gateway
+requires: [idea-backend]
+actions:
+  - id: open-sandbox
+    label: Open sandbox folder in Gateway
+    type: url
+    url: "jetbrains-gateway://connect#idePath=%2Fopt%2Fidea&host=${name}&port=22&user=agentuser&type=ssh&deploy=false&projectPath=%2Fhome%2Fagentuser%2Fsandbox"
