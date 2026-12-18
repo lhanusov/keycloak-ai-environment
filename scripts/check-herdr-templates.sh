@@ -22,7 +22,7 @@ for file in "$stage"/tpl*coordinator.yaml .incus-spawn/images/*.yaml; do
     isx templates validate "$file" --format=json | jq -e '.valid' >/dev/null
 done
 yq -o=json "$stage/tpl-pi-coordinator.yaml" |
-    jq -e '(.coordinator["control-over"] | sort) == ["tpl-worker-keycloak","tpl-worker-keycloak-private"]' >/dev/null
+    jq -e '(.coordinator["control-over"] | sort) == ["tpl-worker-pi-keycloak","tpl-worker-pi-keycloak-private"]' >/dev/null
 yq -o=json "$stage/tpl-bob-coordinator.yaml" |
     jq -e '(.coordinator["control-over"] | sort) == ["tpl-worker-bob-keycloak","tpl-worker-bob-keycloak-private"]' >/dev/null
 yq -e '.accounts.github == "public"' .incus-spawn/images/tpl-pi-dev.yaml >/dev/null

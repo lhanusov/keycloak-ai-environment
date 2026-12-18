@@ -4,5 +4,5 @@ description: Coordinate work in approved ISX Pi templates
 parent: tpl-pi-minimal
 coordinator:
   control-over:
-    - tpl-worker-keycloak
-    - tpl-worker-keycloak-private
+    - tpl-worker-pi-keycloak
+    - tpl-worker-pi-keycloak-private

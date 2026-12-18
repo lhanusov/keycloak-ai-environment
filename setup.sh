@@ -169,7 +169,7 @@ mkdir "$stage/templates"
 render_herdr_templates "$repo" "$stage/templates" "$public" "$workers_dir"
 configure_pi_templates "$stage/templates" "$models_file" "$selected"
 custom_tools=(pi-environment bob-environment keycloak-node24 pnpm sandbox-idea)
-templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private)
+templates=(tpl-pi-minimal tpl-pi-dev tpl-pi-keycloak tpl-pi-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private)
 for file in "$stage/templates"/tpl-worker-*.yaml; do
     [[ -e $file ]] || continue
     name=${file##*/}
@@ -203,7 +203,7 @@ else
     # Give the Keycloak branch distinct names when a laptop owns the original names.
     if [[ -z $keycloak_suffix ]]; then
         for name in "${templates[@]}"; do
-            case "$name" in tpl-keycloak*|tpl-worker-*) ;; *) continue ;; esac
+            case "$name" in tpl-*keycloak*|tpl-worker-*) ;; *) continue ;; esac
             target="$isx_config/images/$name.yaml"
             if [[ -L $target ]] || { [[ -e $target ]] &&
                     ! cmp -s "$stage/templates/$name.yaml" "$target" &&
@@ -218,10 +218,10 @@ else
         for i in "${!templates[@]}"; do
             name=${templates[$i]}
             case "$name" in
-                tpl-keycloak*|tpl-worker-*)
+                tpl-*keycloak*|tpl-worker-*)
                     yq -i '
                         .name += "-herdr" |
-                        with(select(.parent == "tpl-keycloak" or .parent == "tpl-keycloak-private"); .parent += "-herdr")
+                        with(select(.parent == "tpl-pi-keycloak" or .parent == "tpl-pi-keycloak-private" or .parent == "tpl-bob-keycloak" or .parent == "tpl-bob-keycloak-private" or .parent == "tpl-keycloak" or .parent == "tpl-keycloak-private"); .parent += "-herdr")
                     ' "$stage/templates/$name.yaml"
                     mv "$stage/templates/$name.yaml" "$stage/templates/$name-herdr.yaml"
                     templates[$i]=$name-herdr

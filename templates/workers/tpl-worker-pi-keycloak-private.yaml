@@ -1,0 +1,3 @@
+name: tpl-worker-pi-keycloak-private
+description: Private Keycloak tasks
+parent: tpl-pi-keycloak-private

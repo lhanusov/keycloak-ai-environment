@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-keycloak
-description: Keycloak development
+name: tpl-pi-keycloak-private
+description: Keycloak development with an explicitly selected private GitHub account
 parent: tpl-pi-dev
 repos:
-  - url: https://github.com/keycloak/keycloak.git
-    path: ~/keycloak
-workdir: ~/keycloak
+  - url: https://github.com/keycloak/keycloak-private.git
+    path: ~/keycloak-private
+workdir: ~/keycloak-private
 skills:
   repo: lhanusov/keycloak-ai-skills
   ref: v0.5.4

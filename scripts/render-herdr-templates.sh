@@ -5,7 +5,7 @@ render_herdr_templates() {
     local source_dir=$1 output_dir=$2 public_account=$3
     local worker_dir=${4:-"$source_dir/templates/workers"}
     local name worker_names file parent
-    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-pi-coordinator tpl-bob-coordinator)
+    local templates=(tpl-pi-minimal tpl-pi-dev tpl-pi-keycloak tpl-pi-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-pi-coordinator tpl-bob-coordinator)
     local pi_workers=()
     local bob_workers=()
     for file in "$worker_dir"/*.yaml; do
@@ -22,7 +22,7 @@ render_herdr_templates() {
         fi
         parent=$(yq -er '.parent' "$file")
         case "$parent" in
-            tpl-keycloak-private|tpl-keycloak-private-herdr|tpl-keycloak-private-native|tpl-pi-minimal|tpl-pi-dev|tpl-keycloak)
+            tpl-pi-keycloak-private|tpl-pi-keycloak-private-herdr|tpl-pi-keycloak-private-native|tpl-pi-minimal|tpl-pi-dev|tpl-pi-keycloak|tpl-keycloak-private|tpl-keycloak)
                 cp "$file" "$output_dir/$name.yaml"
                 pi_workers+=("$name")
                 ;;
