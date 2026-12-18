@@ -4,3 +4,18 @@ description: Prepare the sandbox directory and configure IBM Bob integration
 requires: [herdr, bob]
 run_as_user:
   - mkdir -p "$HOME/sandbox"
+files:
+  - path: /home/agentuser/.bob/rules/global.md
+    content: |
+      # Global Agent Instructions
+
+      Follow the repository's instructions for style, workflow, and verification.
+
+      ## Workflow
+      - Read and search relevant code before making claims or edits.
+      - State a short plan when work involves multi-step or dependent changes.
+      - Keep changes minimal and focused directly on what was requested.
+
+      ## Verification
+      - Run relevant tests and checks before completing tasks.
+      - Fix failures caused by your changes without suppressing warnings or weakening tests.
