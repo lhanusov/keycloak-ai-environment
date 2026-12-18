@@ -16,12 +16,12 @@ render_herdr_templates "$repo" .incus-spawn/images public
 configure_pi_templates .incus-spawn/images "$repo/config/models.yaml" "$(selected_providers both)"
 # Validate the coordinators outside the project template directory. Their actual
 # definitions come from the trusted ISX user layer.
-mv .incus-spawn/images/tpl-coordinator.yaml "$stage/tpl-coordinator.yaml"
+mv .incus-spawn/images/tpl-pi-coordinator.yaml "$stage/tpl-pi-coordinator.yaml"
 mv .incus-spawn/images/tpl-bob-coordinator.yaml "$stage/tpl-bob-coordinator.yaml"
 for file in "$stage"/tpl*coordinator.yaml .incus-spawn/images/*.yaml; do
     isx templates validate "$file" --format=json | jq -e '.valid' >/dev/null
 done
-yq -o=json "$stage/tpl-coordinator.yaml" |
+yq -o=json "$stage/tpl-pi-coordinator.yaml" |
     jq -e '(.coordinator["control-over"] | sort) == ["tpl-worker-keycloak","tpl-worker-keycloak-private"]' >/dev/null
 yq -o=json "$stage/tpl-bob-coordinator.yaml" |
     jq -e '(.coordinator["control-over"] | sort) == ["tpl-worker-bob-keycloak","tpl-worker-bob-keycloak-private"]' >/dev/null

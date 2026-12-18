@@ -18,7 +18,7 @@ Choose OpenAI, Anthropic, or both. ISX provides the credentials. OpenAI needs an
 | `tpl-bob-dev` | Empty sandbox with Java, Maven, Node, pnpm, Podman, review tools and IntelliJ using IBM Bob |
 | `tpl-bob-keycloak` | Public Keycloak checkout and Keycloak AI Skills with IBM Bob |
 | `tpl-bob-keycloak-private` | Private Keycloak checkout and Keycloak AI Skills with IBM Bob |
-| `tpl-coordinator` | Native ISX MCP coordination for approved Pi workers |
+| `tpl-pi-coordinator` | Native ISX MCP coordination for approved Pi workers |
 | `tpl-bob-coordinator` | Native ISX MCP coordination for approved IBM Bob workers |
 
 ## Work in a sandbox

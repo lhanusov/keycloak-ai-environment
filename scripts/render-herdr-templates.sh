@@ -5,7 +5,7 @@ render_herdr_templates() {
     local source_dir=$1 output_dir=$2 public_account=$3
     local worker_dir=${4:-"$source_dir/templates/workers"}
     local name worker_names file parent
-    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-coordinator tpl-bob-coordinator)
+    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-pi-coordinator tpl-bob-coordinator)
     local pi_workers=()
     local bob_workers=()
     for file in "$worker_dir"/*.yaml; do
@@ -43,7 +43,7 @@ render_herdr_templates() {
                 account="$public_account" yq '.accounts.github = strenv(account)' \
                     "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
                 ;;
-            tpl-coordinator)
+            tpl-pi-coordinator)
                 worker_names=$(jq -nc --args '$ARGS.positional' "${pi_workers[@]}")
                 worker_names="$worker_names" yq '.coordinator.control-over = env(worker_names)' \
                     "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
@@ -72,11 +72,11 @@ selected_providers() {
 configure_pi_templates() {
     local output=$1 models=$2 selected=$3
     local name role tool
-    for name in tpl-pi-minimal tpl-pi-dev tpl-coordinator; do
+    for name in tpl-pi-minimal tpl-pi-dev tpl-pi-coordinator; do
         case "$name" in
             tpl-pi-minimal) role=general ;;
             tpl-pi-dev) role=development ;;
-            tpl-coordinator) role=coordinator ;;
+            tpl-pi-coordinator) role=coordinator ;;
         esac
         tool=$(yq -o=json "$models" | jq -ce --argjson selected "$selected" --arg role "$role" '
             ($selected[0]) as $provider |

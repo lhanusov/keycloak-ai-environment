@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
-name: tpl-coordinator
+name: tpl-pi-coordinator
 description: Coordinate work in approved ISX Pi templates
 parent: tpl-pi-minimal
 coordinator:
