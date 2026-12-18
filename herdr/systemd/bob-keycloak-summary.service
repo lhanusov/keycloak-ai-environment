@@ -1,0 +1,9 @@
+[Unit]
+Description=Scheduled IBM Bob run: Keycloak daily summary
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.npm-global/bin:/usr/local/bin:/usr/bin
+TimeoutStartSec=45min
+ExecStart=%h/.config/herdr/bob-scheduled.sh keycloak-summary %h/Work/Gitprojects/keycloak \
+  "Summarize the commits merged into main during the last 24 hours. Group by area, and write the result to SUMMARY.md. Do not push or open PRs."

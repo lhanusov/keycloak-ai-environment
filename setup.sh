@@ -6,7 +6,7 @@ repo=$(cd "$(dirname "$0")" && pwd -P)
 app_dir="$HOME/.local/share/keycloak-ai-environment"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:$app_dir"
 if [[ -x $app_dir/yq ]]; then export PATH="$app_dir:$PATH"; fi
-usage='Usage: ./setup.sh [--configure | --check]'
+usage='Usage: ./setup.sh [--configure | --check | --herdr-layout]'
 if [[ ${1:-} == --triage ]]; then
     fail 'Private triage requires upstream support for remote scheduling and enforceable private-provider restrictions.'
 fi
@@ -14,7 +14,7 @@ fi
 case "${1:-}" in
     -h|--help) echo "$usage"; exit ;;
     --check) exec bash "$repo/scripts/check-herdr-templates.sh" ;;
-    ''|--configure) ;;
+    ''|--configure|--herdr-layout) ;;
     *) fail "$usage" ;;
 esac
 source "$repo/scripts/render-herdr-templates.sh"
@@ -37,6 +37,11 @@ isx_config="$HOME/.config/incus-spawn"
 mkdir -p "$app_dir" "$state_dir/templates"
 source "$repo/scripts/install-host-tools.sh"
 install_host_tools
+if [[ ${1:-} == --herdr-layout ]]; then
+    install_automation_plugin
+    bash "$repo/herdr/install.sh"
+    exit
+fi
 isx tools show pi >/dev/null || fail 'Install an ISX release with built-in Pi support.'
 
 if [[ ! -e $isx_config/.init-complete ]]; then

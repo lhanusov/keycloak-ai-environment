@@ -38,8 +38,10 @@ function laptop(t) {
         else echo '{"result":{"plugins":[]}}'; fi;;
       'plugin install DnzzL/herdr-automations --ref v0.15.0 --yes')
         echo '{"result":{"plugins":[{"plugin_id":"dnzzl.automations","enabled":true,"source":{"kind":"github","owner":"DnzzL","repo":"herdr-automations"}}]}}' > "$HOME/plugin.json";;
+      'plugin config-dir dnzzl.automations') echo "$HOME/.config/herdr/plugins/config/dnzzl.automations";;
       *) exit 2;;
     esac`)
+  f.stub('systemctl', 'echo "$*" >> "$HOME/systemctl-calls"')
   f.stub('isx', `
     dir="$HOME/.config/incus-spawn"
     echo "$*" >> "$HOME/calls"
@@ -170,6 +172,25 @@ test('keeps private functionality unavailable with stock upstream tools', t => {
   assert.match(f.setup('', '--triage coordinator w1').stderr, /requires upstream support/)
   assert.ok(!existsSync(join(f.home, 'herdr-calls')))
   assert.ok(!existsSync(join(f.home, config, 'herdr/automations')))
+})
+
+test('--herdr-layout installs the layout, starter jobs and Bob timer without touching ISX templates', t => {
+  const f = laptop(t)
+  const jobs = '.config/herdr/plugins/config/dnzzl.automations/automations.yaml'
+  let result = f.setup('', '--herdr-layout')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('.config/herdr/project.sh'), /herdr-automations/)
+  assert.match(f.read('.config/herdr/bob-scheduled.sh'), /bob run/)
+  assert.match(f.read(jobs), /disabled: true/)
+  assert.match(f.read('.config/systemd/user/bob-keycloak-summary.timer'), /OnCalendar=Mon\.\.Fri/)
+  assert.match(f.read('systemctl-calls'), /--user daemon-reload/)
+  assert.doesNotMatch(f.read('systemctl-calls'), /enable|start/)
+  assert.match(f.read('herdr-calls'), /plugin install DnzzL\/herdr-automations --ref v0\.15\.0 --yes/)
+  assert.ok(!existsSync(join(f.home, 'calls')))
+  f.write(jobs, 'automations: []\n')
+  result = f.setup('', '--herdr-layout')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.read(jobs), 'automations: []\n')
 })
 
 test('preserves earlier private templates, pauses managed jobs, and leaves user jobs enabled', t => {

@@ -1,0 +1,18 @@
+# Starter jobs, copied to the dnzzl.automations config by herdr/install.sh when none exists.
+# Edit the installed copy (`herdr plugin config-dir dnzzl.automations`), not this file.
+# Runs local Herdr sessions only. Plugin supports `herdr agent start --kind` agents; IBM Bob is not
+# one of them, so Bob is scheduled with the systemd timer in herdr/systemd/ instead.
+# Starter jobs are disabled: review the prompt, then remove `disabled: true`.
+automations:
+  - name: keycloak-daily-summary
+    cron: "30 8 * * 1-5"
+    repo: ~/Work/Gitprojects/keycloak
+    workspace: worktree
+    agent: pi
+    prompt: |
+      Summarize the commits merged into main during the last 24 hours.
+      Group by area, and write the result to SUMMARY.md. Do not push or open PRs.
+    timeout_minutes: 30
+    catch_up_minutes: 120
+    close_workspace: never
+    disabled: true

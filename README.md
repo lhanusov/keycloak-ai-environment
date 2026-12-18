@@ -34,3 +34,9 @@ The official Herdr Automations board is available with `herdr plugin pane open -
 Stock ISX 0.6.4 provides OpenAI and Anthropic account integration for Pi. IBM Bob through the ISX account, private-provider restrictions for Auto routing, and private Keycloak profiles and scheduled triage require upstream support. The installer provisions public profiles only. Existing installer-managed jobs are paused on upgrade. Earlier private template chains are preserved, and the new profiles use `-native` names when needed.
 
 Run `./setup.sh --configure` to change accounts or providers. Run `./setup.sh --check` and `node tests/setup.test.mjs` to validate the installer.
+
+## Herdr layout and schedules
+
+Run `./setup.sh --herdr-layout` to install the project layout, the starter Automations jobs and, on Linux, a Bob timer. It installs the host tools and the Automations plugin if needed, but skips ISX initialization and the templates. Create the workspace with `~/.config/herdr/project.sh [root] [name]`. Existing Automations jobs are kept.
+
+The Automations plugin cannot start IBM Bob, so Bob runs from the systemd user timer `bob-keycloak-summary.timer`. Both starter jobs are off. To turn them on, remove `disabled: true` from the installed `automations.yaml` in `herdr plugin config-dir dnzzl.automations`, and run `systemctl --user enable --now bob-keycloak-summary.timer`.
