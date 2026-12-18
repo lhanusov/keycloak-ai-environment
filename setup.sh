@@ -175,7 +175,7 @@ for file in "$stage/templates"/tpl-worker-*.yaml; do
     name=${file##*/}
     templates+=("${name%.yaml}")
 done
-templates+=(tpl-coordinator)
+templates+=(tpl-coordinator tpl-bob-coordinator)
 
 # Keep existing private profiles attached to the toolchain that enforces their policy.
 [[ -z $native_suffix || $native_suffix == -native ]] || fail 'Invalid saved native template suffix.'
@@ -228,7 +228,10 @@ else
                     ;;
             esac
         done
-        yq -i '.coordinator.control-over[] += "-herdr"' "$stage/templates/tpl-coordinator.yaml"
+        for coord in "$stage/templates"/tpl*coordinator*.yaml; do
+            [[ -e $coord ]] || continue
+            yq -i '.coordinator.control-over[] += "-herdr"' "$coord"
+        done
     fi
 fi
 

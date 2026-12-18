@@ -5,8 +5,9 @@ render_herdr_templates() {
     local source_dir=$1 output_dir=$2 public_account=$3
     local worker_dir=${4:-"$source_dir/templates/workers"}
     local name worker_names file parent
-    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-coordinator)
-    local workers=()
+    local templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private tpl-coordinator tpl-bob-coordinator)
+    local pi_workers=()
+    local bob_workers=()
     for file in "$worker_dir"/*.yaml; do
         [[ -e $file ]] || continue
         name=${file##*/}
@@ -21,12 +22,19 @@ render_herdr_templates() {
         fi
         parent=$(yq -er '.parent' "$file")
         case "$parent" in
-            tpl-keycloak-private|tpl-keycloak-private-herdr|tpl-keycloak-private-native|tpl-bob-keycloak-private) ;;
-            tpl-pi-minimal|tpl-pi-dev|tpl-keycloak|tpl-bob-minimal|tpl-bob-dev|tpl-bob-keycloak) ;;
-            *) echo "Unsupported worker parent $parent in $file." >&2; return 1 ;;
+            tpl-keycloak-private|tpl-keycloak-private-herdr|tpl-keycloak-private-native|tpl-pi-minimal|tpl-pi-dev|tpl-keycloak)
+                cp "$file" "$output_dir/$name.yaml"
+                pi_workers+=("$name")
+                ;;
+            tpl-bob-keycloak-private|tpl-bob-minimal|tpl-bob-dev|tpl-bob-keycloak)
+                cp "$file" "$output_dir/$name.yaml"
+                bob_workers+=("$name")
+                ;;
+            *)
+                echo "Unsupported worker parent $parent in $file." >&2
+                return 1
+                ;;
         esac
-        cp "$file" "$output_dir/$name.yaml"
-        workers+=("$name")
     done
     for name in "${templates[@]}"; do
         [[ -f "$source_dir/templates/$name.yaml" ]] || continue
@@ -36,7 +44,12 @@ render_herdr_templates() {
                     "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
                 ;;
             tpl-coordinator)
-                worker_names=$(jq -nc --args '$ARGS.positional' "${workers[@]}")
+                worker_names=$(jq -nc --args '$ARGS.positional' "${pi_workers[@]}")
+                worker_names="$worker_names" yq '.coordinator.control-over = env(worker_names)' \
+                    "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
+                ;;
+            tpl-bob-coordinator)
+                worker_names=$(jq -nc --args '$ARGS.positional' "${bob_workers[@]}")
                 worker_names="$worker_names" yq '.coordinator.control-over = env(worker_names)' \
                     "$source_dir/templates/$name.yaml" > "$output_dir/$name.yaml"
                 ;;

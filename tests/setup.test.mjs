@@ -101,8 +101,10 @@ test('installs Pi and IBM Bob profiles and registers the upstream Herdr plugin o
   assert.match(f.read(f.dir + '/images/tpl-bob-keycloak-private.yaml'), /keycloak-private\.git/)
   assert.match(f.read(f.dir + '/images/tpl-pi-dev.yaml'), /agent-cli-tools/)
   assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-keycloak-private/)
-  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-bob-keycloak/)
-  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-bob-keycloak-private/)
+  assert.doesNotMatch(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-bob-keycloak/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-coordinator.yaml'), /tpl-worker-bob-keycloak/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-coordinator.yaml'), /tpl-worker-bob-keycloak-private/)
+  assert.doesNotMatch(f.read(f.dir + '/images/tpl-bob-coordinator.yaml'), /tpl-worker-keycloak"|tpl-worker-keycloak\n/)
   const before = f.read('calls').match(/^build /gm).length
   result = f.setup()
   assert.equal(result.status, 0, result.stderr)

@@ -1,10 +1,8 @@
 # yaml-language-server: $schema=https://isx.run/schema/template.json
 name: tpl-coordinator
-description: Coordinate work in approved ISX templates
+description: Coordinate work in approved ISX Pi templates
 parent: tpl-pi-minimal
 coordinator:
   control-over:
     - tpl-worker-keycloak
     - tpl-worker-keycloak-private
-    - tpl-worker-bob-keycloak
-    - tpl-worker-bob-keycloak-private

@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-bob-coordinator
+description: Coordinate work in approved ISX IBM Bob templates
+parent: tpl-bob-minimal
+coordinator:
+  control-over:
+    - tpl-worker-bob-keycloak
+    - tpl-worker-bob-keycloak-private
