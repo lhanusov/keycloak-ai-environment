@@ -7,7 +7,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/keycloak-herdr-check.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
 cd "$stage"
 mkdir -p .incus-spawn/{images,tools}
-for tool in pi-environment keycloak-node24 pnpm sandbox-idea; do
+for tool in pi-environment bob-environment keycloak-node24 pnpm sandbox-idea; do
     cp "$repo/config/$tool.yaml" ".incus-spawn/tools/$tool.yaml"
     isx tools validate ".incus-spawn/tools/$tool.yaml"
 done
@@ -21,6 +21,7 @@ for file in "$stage/tpl-coordinator.yaml" .incus-spawn/images/*.yaml; do
     isx templates validate "$file" --format=json | jq -e '.valid' >/dev/null
 done
 yq -o=json "$stage/tpl-coordinator.yaml" |
-    jq -e '.coordinator["control-over"] == ["tpl-worker-keycloak"]' >/dev/null
+    jq -e '(.coordinator["control-over"] | length) >= 4' >/dev/null
 yq -e '.accounts.github == "public"' .incus-spawn/images/tpl-pi-dev.yaml >/dev/null
-echo 'Validated public native Pi profiles'
+yq -e '.accounts.github == "public"' .incus-spawn/images/tpl-bob-dev.yaml >/dev/null
+echo 'Validated Pi and IBM Bob profiles'

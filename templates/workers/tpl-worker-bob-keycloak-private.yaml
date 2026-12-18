@@ -1,0 +1,3 @@
+name: tpl-worker-bob-keycloak-private
+description: Private Keycloak tasks with IBM Bob
+parent: tpl-bob-keycloak-private

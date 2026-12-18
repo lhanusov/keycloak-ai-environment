@@ -168,8 +168,8 @@ done
 mkdir "$stage/templates"
 render_herdr_templates "$repo" "$stage/templates" "$public" "$workers_dir"
 configure_pi_templates "$stage/templates" "$models_file" "$selected"
-custom_tools=(pi-environment keycloak-node24 pnpm sandbox-idea)
-templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak)
+custom_tools=(pi-environment bob-environment keycloak-node24 pnpm sandbox-idea)
+templates=(tpl-pi-minimal tpl-pi-dev tpl-keycloak tpl-keycloak-private tpl-bob-minimal tpl-bob-dev tpl-bob-keycloak tpl-bob-keycloak-private)
 for file in "$stage/templates"/tpl-worker-*.yaml; do
     [[ -e $file ]] || continue
     name=${file##*/}

@@ -81,7 +81,7 @@ function laptop(t) {
 
 const normal = 'both\npublic'
 
-test('installs public Pi profiles and registers the upstream Herdr plugin once', t => {
+test('installs Pi and IBM Bob profiles and registers the upstream Herdr plugin once', t => {
   const f = laptop(t)
   let result = f.setup(normal)
   assert.equal(result.status, 0, result.stderr)
@@ -93,9 +93,16 @@ test('installs public Pi profiles and registers the upstream Herdr plugin once',
   assert.doesNotMatch(minimal, /pi-routing|host-resources/)
   assert.match(f.read(f.dir + '/tools/pi-environment.yaml'), /herdr integration install pi/)
   assert.match(f.read(f.dir + '/tools/pi-environment.yaml'), /pi install npm:pi-auto-model@0\.10\.0/)
-  assert.ok(!existsSync(join(f.home, f.dir, 'images/tpl-keycloak-private.yaml')))
+  assert.match(f.read(f.dir + '/tools/bob-environment.yaml'), /name: bob-environment/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-minimal.yaml'), /default-action: bob/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-dev.yaml'), /agent-cli-tools/)
+  assert.match(f.read(f.dir + '/images/tpl-keycloak-private.yaml'), /keycloak-private\.git/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-keycloak.yaml'), /keycloak\.git/)
+  assert.match(f.read(f.dir + '/images/tpl-bob-keycloak-private.yaml'), /keycloak-private\.git/)
   assert.match(f.read(f.dir + '/images/tpl-pi-dev.yaml'), /agent-cli-tools/)
-  assert.doesNotMatch(f.read(f.dir + '/images/tpl-coordinator.yaml'), /keycloak-private/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-keycloak-private/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-bob-keycloak/)
+  assert.match(f.read(f.dir + '/images/tpl-coordinator.yaml'), /tpl-worker-bob-keycloak-private/)
   const before = f.read('calls').match(/^build /gm).length
   result = f.setup()
   assert.equal(result.status, 0, result.stderr)

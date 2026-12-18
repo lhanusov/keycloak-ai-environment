@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://isx.run/schema/template.json
+name: tpl-bob-keycloak-private
+description: Keycloak development with IBM Bob using a private GitHub account
+parent: tpl-bob-dev
+repos:
+  - url: https://github.com/keycloak/keycloak-private.git
+    path: ~/keycloak-private
+workdir: ~/keycloak-private
+skills:
+  repo: lhanusov/keycloak-ai-skills
+  ref: v0.5.4
+  commit: 428887fd72fd6f434949ac614af7912d3b2c17fe
+  path: skills
+  list: []
